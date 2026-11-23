@@ -580,36 +580,22 @@ this system is supposed to behave.
 
 ---
 
-## 7. Still open
+## 7. Resolved — all open questions answered
 
-Q3 (frontend stack) and Q6 (feature flags) are answered by §0. These four are not.
+Answered by Adam on 2026-11-23. Recorded in `docs/DECISIONS.md`; the rulings, not
+this section, are the record from here on.
 
-1. **The isolation model — the one real blocker.** Option (A) ownership enforced
-   in code behind a single choke point, or (B) a low-privilege DB role with
-   `SET LOCAL app.user_id` and policies written against it?
-   **Revised recommendation:** the audit originally said (A), because (B) meant
-   touching `core/database.py` under live professor users. That constraint is
-   gone. (A) is still faster to a working app and is how the whole codebase
-   already works; (B) is the only version that makes spec §6/§7's RLS claim true
-   and survives a buggy query. My call: **(A) in Phase 1 with the cross-account
-   test suite written first, and (B) scheduled rather than vaguely deferred** —
-   it is cheap now and expensive once there is student data in the table.
-   Adam's call either way, because it decides what AnalytIQ may claim in writing.
-2. **Is the Supabase bucket private today?** Still not answerable from the repo —
-   it is a dashboard setting. Spec §5.7 depends on it and `upload_pdf` currently
-   returns `get_public_url(...)`, which would be a public link if the bucket is
-   public. Needs 30 seconds in the Supabase console before Phase 1 ships uploads.
-3. **Magic link, or email + password?** Password works today and needs no mail
-   configuration; magic link is in the spec and is friendlier on a phone, and
-   `FEATURE_EMAIL` is off so it needs mail set up first. Recommendation: **ship
-   Phase 1 on the existing password flow** so nothing is blocked on email
-   delivery, and add the magic-link grant in Phase 5 with the rest of the mobile
-   polish. The spec's §6 row gets corrected either way.
-4. **When does short-answer grading land?** It is net-new (§3.4). Recommendation:
-   Phase 4 ships MCQ and numeric, both scored in code, which is most of the
-   practice loop and needs no AI grader at all; the rubric grader follows as 4c.
-   That keeps the §12 test "numeric grading accepts answers within tolerance"
-   achievable early and keeps AI spend down while the budget is unmeasured.
+| # | Question | Ruling | Entry |
+|---|---|---|---|
+| 1 | Isolation model | **Both, in that order** — code choke point in Phase 1, then real RLS underneath it in the same phase, before any student data exists | D-002 |
+| 2 | Is the Supabase bucket private? | **Private already.** Code is still written private-only — signed URLs and media tokens, never a public link — and `upload_pdf`'s `get_public_url` path is not used by the student module | D-003 note, §3.3 |
+| 3 | Magic link or password? | **Password in Phase 1**, magic-link grant added to the same JWT system in Phase 5 | D-003 |
+| 4 | When does short-answer grading land? | **Phase 4c**, after MCQ and numeric, both of which are scored in code | D-011 |
+
+Earlier in this audit's life: Q3 (frontend stack) and Q6 (feature flags) were
+closed by §0 — D-004, and the frozen-product note in §0 respectively.
+
+**Nothing in this audit is now blocking.**
 
 ---
 
@@ -624,10 +610,11 @@ Also ready, now that §0 has settled them: the chat bot (reuse as-is, re-persone
 the design system (reuse the token layer), Gemini as primary provider, and the
 name.
 
-Blocked on an answer: the isolation model (§7 Q1) and the bucket-privacy
-confirmation (§7 Q2). Both gate the Phase 1 "another account can't read them"
-acceptance test, so Phase 1 should not start before Q1 is settled. Q3 and Q4 have
-working recommendations and do not block.
+Nothing is blocked. The isolation model is settled (D-002) and the bucket is
+confirmed private, which together make the Phase 1 "another account can't read
+them" acceptance test buildable as two independent checks: one that the code
+layer refuses a foreign `user_id`, and one that the database itself refuses it
+even when the code is wrong.
 
 Not started, correctly: everything in §5's "new" list.
 
@@ -638,12 +625,9 @@ Not started, correctly: everything in §5's "new" list.
 Phase 0 is complete, and revised once with Adam's answers to spec §15 (§0 above).
 No existing code has been changed.
 
-`docs/DECISIONS.md` and `docs/BUILD_LOG.md` are still **not** created. The eight
-rulings in §0 are real decisions and are ready to be written up, but the first
-entry belongs to §7 Q1 (the isolation model), and writing the file without it
-would mean recording the easy decisions and leaving out the one that matters. Both
-files get created at the start of Phase 1, with §0 and the Q1 ruling as their
-opening entries.
+`docs/DECISIONS.md` now exists with eleven entries (D-001 … D-011), and
+`docs/BUILD_LOG.md` opens with the Phase 0 entry and the 890-test baseline.
 
-Per spec §16: **awaiting approval of this audit and the reuse plan in §5, plus a
-ruling on §7 Q1, before any Phase 1 work begins.**
+Per spec §16: **awaiting a go-ahead on the Phase 1 plan before any Phase 1 code
+is written.** Phase 0 itself is finished — the audit is complete, every question
+it raised is answered, and no existing code was changed.
