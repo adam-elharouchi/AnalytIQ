@@ -178,3 +178,147 @@ def storage_health_check():
     except Exception as e:
         logger.error("Supabase Storage health check failed: %s", e)
         return {"healthy": False, "message": "Supabase Storage unavailable"}
+
+
+# ---------------------------------------------------------------------------
+# Student scan storage (AnalytIQ Mobile)
+#
+# Student page images and PDFs live in the same private bucket as the professor
+# PDFs, under a students/<user_id>/<source_id>/ prefix. One bucket rather than
+# two because the bucket's private setting is configured in the Supabase
+# dashboard, not in code — a second bucket is a second thing to get wrong, and
+# a public one would quietly undo spec §5.7.
+#
+# Nothing here returns a public URL. Reads go through get_student_file_url(),
+# which issues a short-lived signed URL, so a storage path on its own grants
+# nothing. The functions above are untouched: the professor paths keep their
+# existing behaviour.
+# ---------------------------------------------------------------------------
+
+STUDENT_PREFIX = "students"
+
+# Only formats a phone camera or a scan actually produces.
+_STUDENT_CONTENT_TYPES = {
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "heic": "image/heic",
+    "pdf": "application/pdf",
+}
+
+
+def student_content_type(extension):
+    """Map a file extension to a content type, or None if we do not accept it."""
+    return _STUDENT_CONTENT_TYPES.get((extension or "").lower().lstrip("."))
+
+
+def student_storage_path(user_id, source_id, filename):
+    """Build the storage path for one student file.
+
+    The user_id is the first path segment so that deleting an account is a
+    prefix delete rather than a search, which is what makes spec §12's "removes
+    every stored file for that user" straightforward to implement and to test.
+    """
+    safe_name = str(filename).replace("/", "_").replace("..", "_")
+    return f"{STUDENT_PREFIX}/{user_id}/{source_id}/{safe_name}"
+
+
+def upload_student_file(file_bytes, storage_path, content_type):
+    """Upload one student file. Returns the storage path, or None on failure.
+
+    Deliberately returns the path and not a URL: callers store the path, and a
+    URL is minted per read with a short expiry.
+    """
+    if not supabase:
+        raise ValueError("Supabase client not initialized")
+    try:
+        supabase.storage.from_(SUPABASE_BUCKET).upload(
+            path=storage_path,
+            file=file_bytes,
+            file_options={"content-type": content_type},
+        )
+        return storage_path
+    except Exception as e:
+        logger.error("Error uploading student file: %s", e)
+        return None
+
+
+def get_student_file_url(storage_path, expires_in=300):
+    """Signed URL for one student file. Five minutes by default.
+
+    Shorter than the professor default of an hour: these URLs are handed to a
+    phone that is about to render the image, not pasted into a page that may sit
+    open. A leaked link should expire before it is useful.
+    """
+    if not supabase:
+        raise ValueError("Supabase client not initialized")
+    try:
+        signed = supabase.storage.from_(SUPABASE_BUCKET).create_signed_url(
+            path=storage_path, expires_in=expires_in
+        )
+        return signed["signedURL"] if signed else None
+    except Exception as e:
+        logger.error("Error signing student file URL: %s", e)
+        return None
+
+
+def get_student_upload_url(storage_path):
+    """Presigned URL for a direct phone-to-Supabase upload.
+
+    Keeps ten page photos off the Flask dyno entirely. Returns the dict Supabase
+    gives back ({"signedURL", "token", "path"}), or None.
+    """
+    if not supabase:
+        raise ValueError("Supabase client not initialized")
+    try:
+        return supabase.storage.from_(SUPABASE_BUCKET).create_signed_upload_url(storage_path)
+    except Exception as e:
+        logger.error("Error creating student upload URL: %s", e)
+        return None
+
+
+def delete_student_file(storage_path):
+    """Delete one student file. True on success."""
+    if not supabase:
+        raise ValueError("Supabase client not initialized")
+    try:
+        supabase.storage.from_(SUPABASE_BUCKET).remove([storage_path])
+        return True
+    except Exception as e:
+        logger.error("Error deleting student file: %s", e)
+        return False
+
+
+def delete_student_files(user_id):
+    """Delete every stored file belonging to one student.
+
+    Walks students/<user_id>/ and removes everything under it. Returns the
+    number of files deleted, or -1 if the listing failed — callers log that
+    rather than reporting a clean delete that did not happen, because spec §12
+    requires account deletion to remove files as well as rows.
+    """
+    if not supabase:
+        raise ValueError("Supabase client not initialized")
+    prefix = f"{STUDENT_PREFIX}/{user_id}"
+    try:
+        bucket = supabase.storage.from_(SUPABASE_BUCKET)
+        removed = 0
+        # One level per source, then the files inside it.
+        for source_entry in bucket.list(prefix) or []:
+            source_name = source_entry.get("name")
+            if not source_name:
+                continue
+            source_prefix = f"{prefix}/{source_name}"
+            paths = [
+                f"{source_prefix}/{f['name']}"
+                for f in (bucket.list(source_prefix) or [])
+                if f.get("name")
+            ]
+            if paths:
+                bucket.remove(paths)
+                removed += len(paths)
+        return removed
+    except Exception as e:
+        logger.error("Error deleting student files for %s: %s", user_id, e)
+        return -1

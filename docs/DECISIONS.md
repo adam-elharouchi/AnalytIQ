@@ -223,3 +223,84 @@ most of the practice loop with zero AI spend while the budget is still
 unmeasured, and they keep spec §12's numeric-tolerance test achievable early.
 What does carry over is the *pattern*: deterministic scoring first, AI only when
 code cannot decide, and record which one did it in `graded_by`.
+
+---
+
+## D-012 — Student ids are VARCHAR(255), not uuid
+**Date:** 2026-11-23 · **Phase:** 1 · **Decided by:** Adam
+
+**Decided.** Every student table uses `VARCHAR(255) PRIMARY KEY DEFAULT
+gen_random_uuid()::text`, and `user_id VARCHAR(255) REFERENCES users(user_id)`.
+
+**Alternatives.** Spec §7 says `id (uuid)`.
+
+**Why.** `users` is keyed by the `user_id` string, not its `SERIAL id`, and every
+existing table already keys this way. A native `uuid` column would not reference
+`users(user_id)` without a cast on every join and every foreign key. Deviating
+from the spec here is cheaper than deviating from the codebase.
+
+---
+
+## D-013 — Student tables are `student_`-prefixed in the public schema
+**Date:** 2026-11-23 · **Phase:** 1 · **Decided by:** Adam
+
+**Decided.** `student_sources`, `student_cards`, `student_exercises` and the
+rest, alongside the professor tables in `public`.
+
+**Alternatives.** The spec's bare names (`sources`, `cards`, `exercises`). A
+dedicated `student` Postgres schema.
+
+**Why.** Bare names would sit beside `class_exercises` and `exercise_attempts`
+with nothing saying which module owns which. A separate schema is tidier still,
+but it changes how every query and the migration runner address tables, and the
+module boundary it would enforce is already enforced by the role and the
+policies in D-015. The prefix buys most of the clarity for none of the risk.
+
+---
+
+## D-014 — All of spec §7 lands in one migration, not one per phase
+**Date:** 2026-11-23 · **Phase:** 1 · **Decided by:** Adam
+
+**Decided.** `016_student_schema.sql` creates all 13 student tables, including
+`student_cards` (Phase 3), `student_card_state` (Phase 4) and
+`student_solutions` (Phase 4b), which stay empty until then.
+
+**Alternatives.** One migration per phase, creating tables as they are needed.
+
+**Why.** The spec specifies these tables precisely enough to build now, an empty
+table costs nothing, and one coherent schema is easier to read than five
+fragments. Corrections the build turns up arrive as 018+ rather than as edits to
+016, so a deployed database is never asked to re-apply a changed file.
+
+---
+
+## D-015 — RLS is enforced through a dedicated role, and is not forced on the owner
+**Date:** 2026-11-23 · **Phase:** 1 · **Decided by:** Adam
+
+**Decided.** `017_student_rls.sql` creates `student_api` (`NOLOGIN`,
+`NOBYPASSRLS`), grants it DML on the student tables only, enables RLS on each,
+and adds one policy per table keyed on `current_setting('app.user_id', true)`.
+`core/student_db.py` runs every student query in a transaction that first
+`SET LOCAL ROLE student_api` and then `set_config('app.user_id', …, true)`.
+RLS is deliberately **not** `FORCE`d, so the owner role still bypasses it.
+
+**Alternatives.** Enable RLS on the tables and leave it there — which is what
+the Supabase dashboard's "Enable RLS" button does. Force RLS on the owner too.
+A second connection pool connecting as a restricted role.
+
+**Why.** AnalytIQ does not reach Postgres through Supabase's Data API; it
+connects with psycopg2 as the role that owns these tables, and **a table owner
+is not subject to its own policies**. Enabling RLS without a restricted role
+would have produced a schema that looks protected — the dashboard warning goes
+away — while every application query still read every row. That is a worse
+outcome than no RLS, because it is believed.
+
+Not forcing RLS on the owner is equally deliberate: migrations, maintenance
+scripts and account deletion run as the owner and must keep working. The owner
+path is trusted; the student path is not, and it is the only path that touches
+student data at request time.
+
+`SET LOCAL` rather than `SET` is what makes this safe on a pooled connection:
+both the role and the setting are transaction-scoped, so a connection returned
+to the pool carries neither to the next borrower. Verified in
+`tests/integration/test_student_isolation.py`, which checks exactly that.
