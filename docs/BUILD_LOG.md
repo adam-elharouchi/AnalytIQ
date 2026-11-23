@@ -129,3 +129,56 @@ spend cap (D-007) wait on measured cost. Magic-link sign-in waits for Phase 5
 
 **Next.** Phase 2: the job queue wiring, the provider interface with retry and
 fallback, the extract step, and the "check the text" screen.
+
+---
+
+## 2026-11-23 — Phase 1 follow-up: a deployment trap found before it shipped
+
+**Context.** Adam asked for the migrations to be run against the real database.
+They could not be run from this session: the container holds no credential for
+the AnalytIQ Supabase project, and its network policy allows no outbound hosts,
+so there is no connection to make. Instead the time went into making sure the
+migrations apply cleanly whenever they do run — which turned up a real bug.
+
+**Found.** `017_student_rls.sql` granted `student_api` membership to
+`current_user` only: whoever applied the migration. On Supabase that is often
+not who the application connects as. Migrations are frequently applied from the
+SQL editor (running as `postgres`) while the app connects through the Supavisor
+pooler. If the runtime role is not a member, `SET LOCAL ROLE student_api` is
+refused and **every student request fails**, with a Postgres error —
+"permission denied to set role" — that says nothing about the cause. Student
+routes down, professor routes fine, and nothing in the message pointing at the
+grant.
+
+Reproduced rather than assumed: created a login role that is not a member and
+confirmed `SET ROLE student_api` is refused.
+
+**Fixed, in two places.**
+
+1. `017_student_rls.sql` now grants membership to each of: the role applying the
+   migration, the role that owns the student tables, and `postgres` where it
+   exists. All three are already more privileged than `student_api` — which
+   holds nothing but DML on thirteen tables — so this grants no new capability
+   to anyone.
+2. `core/student_db.py` catches the refusal and raises `StudentRoleUnavailable`
+   carrying the exact statement to run: `GRANT student_api TO <the role in
+   DATABASE_URL>;`. A deployment problem should not arrive disguised as a
+   database error.
+
+Three tests added (`TestRoleMembership`), including one that connects as a
+non-member and asserts the error is actionable rather than raw.
+
+**Verified.** Both migrations are idempotent — applied twice, still exactly 13
+policies, no duplicates, exit 0. A full chain from an empty database
+(`python db_migrate.py`, the same entry point as Render's `preDeployCommand`)
+applies all 18 migrations and exits 0, producing 13 tables, 13 policies, a role
+that cannot bypass RLS, and an unfiltered query that returns only the caller's
+row.
+
+Suite: **1015 passed, 10 skipped, 0 failed.**
+
+**Still to do, and only Adam can do it.** The migrations have not been applied to
+the AnalytIQ Supabase project. Either deploy the branch, which runs them via the
+pre-deploy step, or paste the two files into the SQL editor. If the latter, the
+app's own `DATABASE_URL` role may need the GRANT above — the new error message
+will say so if it does.

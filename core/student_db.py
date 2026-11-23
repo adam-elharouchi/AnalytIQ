@@ -59,6 +59,19 @@ if not _SAFE_IDENTIFIER.match(STUDENT_DB_ROLE):  # pragma: no cover - constant
     raise RuntimeError(f"Unsafe STUDENT_DB_ROLE: {STUDENT_DB_ROLE!r}")
 
 
+class StudentRoleUnavailable(RuntimeError):
+    """Raised when the connecting role may not SET ROLE to the student role.
+
+    This is a deployment problem, not a code problem, and it has exactly one
+    cause: the role in DATABASE_URL is not a member of ``student_api``. It shows
+    up when migration 017 was applied by one role (the Supabase SQL editor runs
+    as ``postgres``) while the application connects as another (Supavisor's
+    pooler role). The message carries the GRANT that fixes it, because the bare
+    Postgres error — "permission denied to set role" — says nothing about what
+    to do, and this would otherwise surface as every student request failing.
+    """
+
+
 class StudentIsolationError(RuntimeError):
     """Raised when a student query is attempted without an owning user_id.
 
@@ -138,7 +151,16 @@ def student_cursor(user_id=None, commit=True):
         # Order matters: drop privileges first, then declare who we are. Both
         # are transaction-local, so returning this connection to the pool cannot
         # leak either to the next borrower.
-        cur.execute(f"SET LOCAL ROLE {STUDENT_DB_ROLE}")
+        try:
+            cur.execute(f"SET LOCAL ROLE {STUDENT_DB_ROLE}")
+        except psycopg2.Error as exc:
+            conn.rollback()
+            raise StudentRoleUnavailable(
+                f"This connection may not SET ROLE {STUDENT_DB_ROLE}, so student "
+                f"queries cannot be isolated and will not be run. Grant it with:\n"
+                f"    GRANT {STUDENT_DB_ROLE} TO <the role in DATABASE_URL>;\n"
+                f"Original error: {exc}"
+            ) from exc
         cur.execute("SELECT set_config('app.user_id', %s, true)", (owner,))
         yield cur
         if commit:

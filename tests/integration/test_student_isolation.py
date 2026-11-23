@@ -16,6 +16,8 @@ Requires a disposable database (TEST_DATABASE_URL, or a local DATABASE_URL);
 skipped otherwise, like the rest of the integration tier.
 """
 
+from urllib.parse import urlparse
+
 import psycopg2
 import pytest
 
@@ -23,6 +25,7 @@ from core import database
 from core.student_db import (
     STUDENT_DB_ROLE,
     StudentIsolationError,
+    StudentRoleUnavailable,
     student_cursor,
     student_rls_available,
 )
@@ -363,3 +366,76 @@ class TestAccountDeletionCascade:
                     f"SELECT count(*) FROM {table} WHERE user_id = %s", (uid,)
                 )  # nosec B608
                 assert cur.fetchone()[0] == 0, f"{table} still has rows after account deletion"
+
+
+# ---------------------------------------------------------------------------
+# Deployment failure mode: the connecting role cannot SET ROLE
+# ---------------------------------------------------------------------------
+
+
+class TestRoleMembership:
+    """The Supabase-pooler trap: migration applied by one role, app connects as
+    another. Without membership every student query dies at request time with a
+    Postgres error that does not say what is wrong."""
+
+    @pytest.fixture
+    def outsider_pool(self, db_conn):
+        """A pool connecting as a role that is NOT a member of student_api."""
+        from psycopg2 import pool as pg_pool
+
+        from tests.integration.conftest import integration_database_url
+
+        url = integration_database_url()
+        with db_conn.cursor() as cur:
+            cur.execute("DROP ROLE IF EXISTS inttest_outsider")
+            cur.execute("CREATE ROLE inttest_outsider LOGIN NOSUPERUSER")
+            cur.execute("GRANT USAGE ON SCHEMA public TO inttest_outsider")
+        db_conn.commit()
+
+        parsed = urlparse(url)
+        outsider_url = url.replace(
+            f"{parsed.scheme}://{parsed.netloc}",
+            f"{parsed.scheme}://inttest_outsider@{parsed.hostname}:{parsed.port or 5432}",
+        )
+        try:
+            created = pg_pool.ThreadedConnectionPool(minconn=1, maxconn=2, dsn=outsider_url)
+        except psycopg2.Error:
+            pytest.skip("cannot connect as a secondary role on this database")
+        yield created
+        created.closeall()
+        with db_conn.cursor() as cur:
+            cur.execute("REVOKE USAGE ON SCHEMA public FROM inttest_outsider")
+            cur.execute("DROP ROLE IF EXISTS inttest_outsider")
+        db_conn.commit()
+
+    def test_the_migration_grants_membership_to_the_connecting_role(self, db_conn):
+        """The role the tests connect as must be able to SET ROLE."""
+        with db_conn.cursor() as cur:
+            cur.execute("SELECT pg_has_role(current_user, %s, 'MEMBER')", (STUDENT_DB_ROLE,))
+            assert cur.fetchone()[0] is True, (
+                f"the connecting role is not a member of {STUDENT_DB_ROLE}; "
+                "migration 017 did not grant it"
+            )
+
+    def test_a_non_member_gets_an_actionable_error_not_a_raw_db_error(
+        self, outsider_pool, monkeypatch
+    ):
+        """Fail closed, and say exactly what to run."""
+        monkeypatch.setattr(database, "db_pool", outsider_pool)
+        with pytest.raises(StudentRoleUnavailable) as exc:
+            with student_cursor("stu-anyone") as cur:
+                cur.execute("SELECT 1")
+        message = str(exc.value)
+        assert f"GRANT {STUDENT_DB_ROLE} TO" in message
+        assert "DATABASE_URL" in message
+
+    def test_a_non_member_cannot_read_student_rows_anyway(self, outsider_pool, two_students):
+        """Belt and braces: the grant is missing, so is the table privilege."""
+        conn = outsider_pool.getconn()
+        try:
+            cur = conn.cursor()
+            with pytest.raises(psycopg2.Error):
+                cur.execute("SELECT * FROM student_sources")
+            conn.rollback()
+        finally:
+            outsider_pool.putconn(conn)

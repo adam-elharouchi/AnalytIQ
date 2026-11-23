@@ -48,13 +48,52 @@ BEGIN
 END
 $$;
 
+-- Membership. SET ROLE is only permitted for a role that is a member of the
+-- target, so every role the application might connect as needs it, not just
+-- whoever happens to run this migration.
+--
+-- This matters on Supabase specifically. Migrations may be applied from the SQL
+-- editor (as `postgres`) while the application connects through the Supavisor
+-- pooler, and the deploy-time role and the runtime role are not guaranteed to
+-- be the same. If the runtime role is not a member, every student query fails
+-- at request time with "permission denied to set role" — an outage confined to
+-- the student routes, with an error that does not say what is wrong.
+--
+-- So membership is granted to each of: whoever is running this migration, the
+-- role that owns the student tables, and `postgres` when it exists. Those are
+-- all already more privileged than student_api, which holds nothing but DML on
+-- thirteen tables, so this grants no one any new capability.
+--
+-- If the runtime role is none of the three, core/student_db.py raises an error
+-- naming the exact GRANT to run.
 DO $$
+DECLARE
+    r text;
+    table_owner text;
+    candidates text[];
 BEGIN
-    EXECUTE format('GRANT student_api TO %I', current_user);
-EXCEPTION
-    WHEN duplicate_object THEN NULL;   -- already a member
-    WHEN insufficient_privilege THEN
-        RAISE NOTICE 'Could not grant student_api to %, SET ROLE may fail', current_user;
+    SELECT tableowner INTO table_owner
+      FROM pg_tables
+     WHERE schemaname = 'public' AND tablename = 'student_sources';
+
+    candidates := ARRAY[current_user];
+    IF table_owner IS NOT NULL AND NOT (table_owner = ANY(candidates)) THEN
+        candidates := candidates || table_owner;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres')
+       AND NOT ('postgres' = ANY(candidates)) THEN
+        candidates := candidates || 'postgres';
+    END IF;
+
+    FOREACH r IN ARRAY candidates LOOP
+        BEGIN
+            EXECUTE format('GRANT student_api TO %I', r);
+        EXCEPTION
+            WHEN duplicate_object THEN NULL;         -- already a member
+            WHEN insufficient_privilege THEN
+                RAISE NOTICE 'Could not grant student_api to %; SET ROLE will fail for it', r;
+        END;
+    END LOOP;
 END
 $$;
 
