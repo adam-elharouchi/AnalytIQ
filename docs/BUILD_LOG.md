@@ -242,3 +242,53 @@ The blast radius is now the file that caused it. Suite back to **1015 passed,
 has PostgreSQL 16 and Python 3.13. Both differences have now produced a
 discrepancy — this one, and the f-string E231s noted above. A green local run is
 evidence, not proof; CI is the arbiter.
+
+---
+
+## 2026-11-23 — Phase 1 verified in production, and one defect it found
+
+**Deployed.** The merge triggered the Render deploy; the pre-deploy step applied
+both migrations at 22:38 UTC, about 90 seconds after the merge. Confirmed
+against the live database: `schema_migrations` records 016 and 017, there are 13
+student tables and 13 policies, `student_api` has `rolbypassrls = false`, and
+`postgres` is a member of it — twice, in fact, because PostgreSQL 16+ grants a
+new role back to its creator and migration 017 then granted it explicitly.
+Harmless duplication of the same membership.
+
+**The live check that mattered.** A real authenticated call to
+`GET /api/v1/student/profile` on myanalytiq.com returned:
+
+```json
+{"id": "831a00ef-9358-428d-bd5f-5593f03b1499", "display_name": null,
+ "school": null, "daily_goal": 20}
+```
+
+That single response exercises the whole Phase 1 stack in production:
+`student_cursor` opened, `SET LOCAL ROLE student_api` succeeded — which settles
+the open question about the Supavisor pooler role, it *is* a member —
+`app.user_id` was set, and RLS permitted the caller to create and read their own
+row. The profile is created lazily, so that row did not exist until the call.
+
+**Defect found by it: `display_name` was null and always would have been.**
+`get_profile()` seeded the name from `g.name`. Nothing has ever set `g.name` —
+`require_auth` sets `g.user_id`, `g.user_role`, `g.user_email`, `g.tenant_id`,
+and that is all. The JWT carries a `name` claim, but nothing exposed it. Because
+the read was a `getattr(g, "name", None)`, it failed silently: no exception, no
+failing test, just a null where a name belonged, on every profile ever created.
+
+A `getattr` with a default is how a typo survives a test suite. 57 tests on this
+module did not catch it, because they asserted on the response rather than on
+what was written, and the response faithfully reported the null.
+
+Fixed in both halves: `require_auth` now exposes the claim as `g.user_name` (and
+the test-bypass branch honours an `X-Test-User-Name` header for symmetry), and
+`get_profile()` reads that, coercing an empty string to NULL. Two regression
+tests now assert on the *arguments passed to the INSERT*, not on the response —
+one that a name is stored when present, one that its absence stores NULL rather
+than an empty string.
+
+Suite: **1017 passed, 10 skipped, 0 failed.**
+
+Existing profiles keep their null `display_name`; students can set it through
+`PUT /api/v1/student/profile`. Not worth a backfill for a field the student
+owns anyway.

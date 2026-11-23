@@ -393,3 +393,33 @@ class TestPageImage:
         resp = client.get(f"/api/v1/student/pages/pg-1/image?token={token}")
         assert resp.status_code == 200
         assert resp.get_json()["url"] == "https://storage.example/signed"
+
+
+class TestProfileDisplayName:
+    """Regression: profiles were created with a null display_name.
+
+    get_profile() seeded it from `g.name`, which require_auth has never set —
+    only g.user_id, g.user_role, g.user_email and g.tenant_id. getattr() made
+    the mistake silent, so the bug survived the whole test suite and was found
+    by the first real call against production. require_auth now exposes the
+    JWT's name claim as g.user_name.
+    """
+
+    def test_new_profile_is_seeded_with_the_users_name(self, client, student_cursor, cursor):
+        cursor.fetchone.side_effect = [None, ("p-new", "Adam", None, 20)]
+        resp = client.get("/api/v1/student/profile", headers={**AUTH, "X-Test-User-Name": "Adam"})
+        assert resp.status_code == 200
+        insert = [
+            c for c in cursor.execute.call_args_list if "INSERT INTO student_profiles" in str(c)
+        ]
+        assert insert, "no profile insert was issued"
+        assert insert[0].args[1] == ("stu-1", "Adam")
+
+    def test_a_missing_name_stores_null_not_empty_string(self, client, student_cursor, cursor):
+        cursor.fetchone.side_effect = [None, ("p-new", None, None, 20)]
+        resp = client.get("/api/v1/student/profile", headers=AUTH)
+        assert resp.status_code == 200
+        insert = [
+            c for c in cursor.execute.call_args_list if "INSERT INTO student_profiles" in str(c)
+        ]
+        assert insert[0].args[1] == ("stu-1", None)

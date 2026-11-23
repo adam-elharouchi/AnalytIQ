@@ -430,6 +430,7 @@ def require_auth(f):
             if test_user_id:
                 g.user_id = str(test_user_id)
                 g.user_role = request.headers.get("X-Test-User-Role", "student")
+                g.user_name = request.headers.get("X-Test-User-Name", "")
                 return f(*args, **kwargs)
             # If no user_id found, fall through to normal auth (will return 401)
 
@@ -450,6 +451,7 @@ def require_auth(f):
                 return jsonify({"error": "Invalid token. Please sign in again."}), 401
             g.user_id = str(payload["user_id"])
             g.user_role = payload.get("role", "student")
+            g.user_name = payload.get("name", "")
             g.user_email = payload.get("email", "")
             g.impersonator_id = payload.get("impersonator_id")
             g.tenant_id = payload.get("tenant_id")

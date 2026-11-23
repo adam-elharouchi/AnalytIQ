@@ -72,10 +72,14 @@ def get_profile():
         )
         row = cur.fetchone()
         if row is None:
+            # Seed display_name from the JWT's name claim, which require_auth
+            # puts on g.user_name. An earlier version read g.name, which nothing
+            # has ever set, so every profile was created with a null name —
+            # caught by the first real call against production.
             cur.execute(
                 "INSERT INTO student_profiles (user_id, display_name) VALUES (%s, %s) "
                 "RETURNING id, display_name, school, daily_goal",
-                (g.user_id, getattr(g, "name", None)),
+                (g.user_id, getattr(g, "user_name", None) or None),
             )
             row = cur.fetchone()
     return (
