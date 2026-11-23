@@ -54,30 +54,88 @@ STUDENT_TABLES = [
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def pool(db_conn, monkeypatch):
-    """Point core.database's pool at the integration database.
+#: A login role that is deliberately NOT a member of student_api.
+OUTSIDER_ROLE = "inttest_outsider"
 
-    student_cursor() checks out its own connection rather than reusing the
-    request connection, so the tests need a real pool rather than the ``tx``
-    savepoint fixture. Rows are cleaned up explicitly below.
+
+def _drop_role_if_exists(conn, role):
+    """Remove a role and everything that depends on it, in this database.
+
+    DROP ROLE alone fails with DependentObjectsStillExist while the role still
+    holds any privilege — a schema USAGE grant is enough. DROP OWNED BY clears
+    those first. Guarded on existence so it is safe to call before creating the
+    role as well as after, which means a previous interrupted run cannot leave
+    a role behind that breaks the next one.
     """
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
+        if cur.fetchone() is None:
+            return
+        cur.execute(f'DROP OWNED BY "{role}"')
+        cur.execute(f'DROP ROLE "{role}"')
+
+
+@pytest.fixture
+def own_conn(db_conn):
+    """A connection belonging to this module alone.
+
+    These tests must COMMIT: student_cursor() opens its own pooled connections,
+    which cannot see uncommitted work on somebody else's. But ``db_conn`` is
+    session-scoped and shared with the whole integration tier, and the ``tx``
+    fixture wraps each test in a savepoint on it. Committing it would destroy
+    those savepoints, and — worse — any statement that fails leaves it in an
+    aborted transaction, after which every later test using it dies with
+    InFailedSqlTransaction. That is exactly how an earlier version of this file
+    turned one bad teardown into nine broken tests in CI.
+
+    So: depend on db_conn, which guarantees migrations have been applied, and
+    then do all reading and writing here instead.
+    """
+    from tests.integration.conftest import integration_database_url
+
+    conn = psycopg2.connect(integration_database_url())
+    conn.autocommit = False
+    yield conn
+    try:
+        conn.rollback()
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def admin_conn(db_conn):
+    """An autocommit connection for role lifecycle (CREATE/DROP ROLE).
+
+    Autocommit so that a failed DDL statement cannot leave a transaction open
+    for anything else to trip over, and separate from ``own_conn`` so role
+    management and data setup cannot interfere with one another.
+    """
+    from tests.integration.conftest import integration_database_url
+
+    conn = psycopg2.connect(integration_database_url())
+    conn.autocommit = True
+    yield conn
+    conn.close()
+
+
+@pytest.fixture
+def pool(own_conn, monkeypatch):
+    """Point core.database's pool at the integration database."""
     from psycopg2 import pool as pg_pool
 
     from tests.integration.conftest import integration_database_url
 
-    url = integration_database_url()
-    created = pg_pool.ThreadedConnectionPool(minconn=1, maxconn=4, dsn=url)
+    created = pg_pool.ThreadedConnectionPool(minconn=1, maxconn=4, dsn=integration_database_url())
     monkeypatch.setattr(database, "db_pool", created)
     yield created
     created.closeall()
 
 
 @pytest.fixture
-def two_students(db_conn):
+def two_students(own_conn):
     """Two real users, each with a source and a page. Removed on teardown."""
     alice, bob = make_user_id(), make_user_id()
-    with db_conn.cursor() as cur:
+    with own_conn.cursor() as cur:
         for uid in (alice, bob):
             cur.execute(
                 "INSERT INTO users (user_id, name, email, role) VALUES (%s, %s, %s, 'student')",
@@ -92,11 +150,11 @@ def two_students(db_conn):
                 "VALUES (%s, %s, %s, 1, %s)",
                 (f"{uid}_pg", uid, f"{uid}_src", f"secret text for {uid}"),
             )
-    db_conn.commit()
+    own_conn.commit()
     yield alice, bob
-    with db_conn.cursor() as cur:
+    with own_conn.cursor() as cur:
         cur.execute("DELETE FROM users WHERE user_id IN (%s, %s)", (alice, bob))
-    db_conn.commit()
+    own_conn.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -105,8 +163,8 @@ def two_students(db_conn):
 
 
 class TestStudentSchema:
-    def test_every_student_table_exists(self, db_conn):
-        with db_conn.cursor() as cur:
+    def test_every_student_table_exists(self, own_conn):
+        with own_conn.cursor() as cur:
             cur.execute(
                 "SELECT tablename FROM pg_tables WHERE schemaname = 'public' "
                 "AND tablename LIKE 'student\\_%'"
@@ -114,8 +172,8 @@ class TestStudentSchema:
             found = {r[0] for r in cur.fetchall()}
         assert set(STUDENT_TABLES) <= found
 
-    def test_every_student_table_has_rls_enabled(self, db_conn):
-        with db_conn.cursor() as cur:
+    def test_every_student_table_has_rls_enabled(self, own_conn):
+        with own_conn.cursor() as cur:
             cur.execute(
                 "SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
                 "WHERE n.nspname = 'public' AND c.relrowsecurity AND relname LIKE 'student\\_%'"
@@ -124,8 +182,8 @@ class TestStudentSchema:
         missing = set(STUDENT_TABLES) - with_rls
         assert not missing, f"RLS not enabled on: {sorted(missing)}"
 
-    def test_every_student_table_has_a_policy(self, db_conn):
-        with db_conn.cursor() as cur:
+    def test_every_student_table_has_a_policy(self, own_conn):
+        with own_conn.cursor() as cur:
             cur.execute(
                 "SELECT tablename FROM pg_policies WHERE schemaname = 'public' "
                 "AND tablename LIKE 'student\\_%'"
@@ -134,9 +192,9 @@ class TestStudentSchema:
         missing = set(STUDENT_TABLES) - with_policy
         assert not missing, f"No RLS policy on: {sorted(missing)}"
 
-    def test_student_role_cannot_bypass_rls(self, db_conn):
+    def test_student_role_cannot_bypass_rls(self, own_conn):
         """The whole mechanism rests on this one attribute."""
-        with db_conn.cursor() as cur:
+        with own_conn.cursor() as cur:
             cur.execute("SELECT rolbypassrls FROM pg_roles WHERE rolname = %s", (STUDENT_DB_ROLE,))
             row = cur.fetchone()
         assert row is not None, f"{STUDENT_DB_ROLE} role does not exist"
@@ -333,10 +391,10 @@ class TestChokePoint:
 
 
 class TestAccountDeletionCascade:
-    def test_deleting_a_user_removes_every_student_row(self, db_conn, pool):
+    def test_deleting_a_user_removes_every_student_row(self, own_conn, pool):
         """Rows, at least — files are the storage layer's half of spec §12."""
         uid = make_user_id()
-        with db_conn.cursor() as cur:
+        with own_conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO users (user_id, name, email, role) VALUES (%s, 'Gone', %s, 'student')",
                 (uid, f"{uid}@example.edu"),
@@ -354,13 +412,13 @@ class TestAccountDeletionCascade:
                 "VALUES (%s, %s, 'q', 'a', 'quote')",
                 (uid, f"{uid}_src"),
             )
-        db_conn.commit()
+        own_conn.commit()
 
-        with db_conn.cursor() as cur:
+        with own_conn.cursor() as cur:
             cur.execute("DELETE FROM users WHERE user_id = %s", (uid,))
-        db_conn.commit()
+        own_conn.commit()
 
-        with db_conn.cursor() as cur:
+        with own_conn.cursor() as cur:
             for table in ("student_sources", "student_source_pages", "student_cards"):
                 cur.execute(
                     f"SELECT count(*) FROM {table} WHERE user_id = %s", (uid,)
@@ -379,38 +437,41 @@ class TestRoleMembership:
     Postgres error that does not say what is wrong."""
 
     @pytest.fixture
-    def outsider_pool(self, db_conn):
-        """A pool connecting as a role that is NOT a member of student_api."""
+    def outsider_pool(self, admin_conn):
+        """A pool connecting as a role that is NOT a member of student_api.
+
+        Role lifecycle runs on admin_conn (autocommit, this module's own), never
+        on the shared session connection.
+        """
         from psycopg2 import pool as pg_pool
 
         from tests.integration.conftest import integration_database_url
 
         url = integration_database_url()
-        with db_conn.cursor() as cur:
-            cur.execute("DROP ROLE IF EXISTS inttest_outsider")
-            cur.execute("CREATE ROLE inttest_outsider LOGIN NOSUPERUSER")
-            cur.execute("GRANT USAGE ON SCHEMA public TO inttest_outsider")
-        db_conn.commit()
+        _drop_role_if_exists(admin_conn, OUTSIDER_ROLE)
+        with admin_conn.cursor() as cur:
+            cur.execute(f'CREATE ROLE "{OUTSIDER_ROLE}" LOGIN NOSUPERUSER')
+            cur.execute(f'GRANT USAGE ON SCHEMA public TO "{OUTSIDER_ROLE}"')
 
         parsed = urlparse(url)
         outsider_url = url.replace(
             f"{parsed.scheme}://{parsed.netloc}",
-            f"{parsed.scheme}://inttest_outsider@{parsed.hostname}:{parsed.port or 5432}",
+            f"{parsed.scheme}://{OUTSIDER_ROLE}@{parsed.hostname}:{parsed.port or 5432}",
         )
         try:
             created = pg_pool.ThreadedConnectionPool(minconn=1, maxconn=2, dsn=outsider_url)
         except psycopg2.Error:
+            _drop_role_if_exists(admin_conn, OUTSIDER_ROLE)
             pytest.skip("cannot connect as a secondary role on this database")
-        yield created
-        created.closeall()
-        with db_conn.cursor() as cur:
-            cur.execute("REVOKE USAGE ON SCHEMA public FROM inttest_outsider")
-            cur.execute("DROP ROLE IF EXISTS inttest_outsider")
-        db_conn.commit()
 
-    def test_the_migration_grants_membership_to_the_connecting_role(self, db_conn):
+        yield created
+
+        created.closeall()
+        _drop_role_if_exists(admin_conn, OUTSIDER_ROLE)
+
+    def test_the_migration_grants_membership_to_the_connecting_role(self, own_conn):
         """The role the tests connect as must be able to SET ROLE."""
-        with db_conn.cursor() as cur:
+        with own_conn.cursor() as cur:
             cur.execute("SELECT pg_has_role(current_user, %s, 'MEMBER')", (STUDENT_DB_ROLE,))
             assert cur.fetchone()[0] is True, (
                 f"the connecting role is not a member of {STUDENT_DB_ROLE}; "

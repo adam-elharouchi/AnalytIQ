@@ -182,3 +182,63 @@ the AnalytIQ Supabase project. Either deploy the branch, which runs them via the
 pre-deploy step, or paste the two files into the SQL editor. If the latter, the
 app's own `DATABASE_URL` role may need the GRANT above — the new error message
 will say so if it does.
+
+---
+
+## 2026-11-23 — CI failure on PR #50, and what it exposed
+
+**Broke.** The first CI run failed: `1006 passed, 11 skipped, 9 errors`. All nine
+traced to one fixture added the same day.
+
+```
+ERROR test_student_isolation.py::TestRoleMembership::test_a_non_member_cannot_read_student_rows_anyway
+  psycopg2.errors.DependentObjectsStillExist:
+  role "inttest_outsider" cannot be dropped because some objects depend on it
+  DETAIL: privileges for schema public
+ERROR test_superadmin.py::test_tenant_api_access — InFailedSqlTransaction
+ERROR test_tenant_admin.py::...            — InFailedSqlTransaction   (×7 more)
+```
+
+**Two faults, not one.** The visible failure was `DROP ROLE` refusing to drop a
+role that still held a privilege. The `REVOKE USAGE ON SCHEMA public` before it
+was not enough — and, reproduced locally, *is* enough on PostgreSQL 16 but not
+on the PostgreSQL 14 that CI runs. Postgres 15 changed the default privileges on
+the `public` schema, which is why this passed locally and failed in CI.
+
+The damaging fault was the second one. Both new fixtures wrote to and committed
+`db_conn` — the session-scoped connection shared by the whole integration tier,
+which the `tx` fixture wraps in a savepoint per test. When the `DROP ROLE` threw,
+that shared connection was left in an aborted transaction, and every later test
+using it died with `InFailedSqlTransaction`. One bad teardown in one file took
+out nine tests across three. `test_student_isolation.py` sorts before
+`test_superadmin.py` and `test_tenant_admin.py`, which is exactly the blast
+pattern in the log.
+
+**Fixed.**
+
+1. `_drop_role_if_exists()` runs `DROP OWNED BY` before `DROP ROLE`, which clears
+   privileges regardless of Postgres version, and is guarded on existence so it
+   is safe both before creating the role and after — an interrupted run can no
+   longer leave a role behind that breaks the next one.
+2. The fixtures no longer touch `db_conn`. `own_conn` (its own connection) does
+   the reads and writes that must commit; `admin_conn` (autocommit, also its
+   own) does role lifecycle. `db_conn` is still depended on, because that is
+   what guarantees migrations have run, but nothing in this file writes through
+   it any more.
+
+**Verified by breaking it on purpose.** A passing suite proves nothing here —
+the suite passed locally *before* the fix too. So the teardown was sabotaged to
+fail the same way CI's did, and the integration tier re-run:
+
+| | teardown failure | result |
+|---|---|---|
+| before the fix | `DROP ROLE` throws | **9 errors** across 3 files |
+| after the fix | forced `SELECT 1/0` | **2 errors**, both in this file; 63 passed |
+
+The blast radius is now the file that caused it. Suite back to **1015 passed,
+10 skipped, 0 failed**.
+
+**Worth keeping in mind.** CI runs PostgreSQL 14 and Python 3.11; this container
+has PostgreSQL 16 and Python 3.13. Both differences have now produced a
+discrepancy — this one, and the f-string E231s noted above. A green local run is
+evidence, not proof; CI is the arbiter.
