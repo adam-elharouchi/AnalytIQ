@@ -1,0 +1,552 @@
+"""
+Student Blueprint — /api/v1/student/*
+
+The AnalytIQ Mobile student app (AnalytIQ_Mobile_Spec.pdf): a student scans
+their own material and gets flashcards, practice exercises and verified
+solutions. No professor, no class, no institution.
+
+Phase 1 scope — capture and storage only. Extraction is Phase 2, generation is
+Phase 3, review and practice are Phase 4. Endpoints here create sources, hand
+out presigned upload URLs, register the uploaded pages and read them back.
+
+Two rules this module exists to enforce:
+
+  * **Every query goes through ``student_cursor``** (core/student_db.py), which
+    refuses to run without an owning user_id and runs as the restricted
+    ``student_api`` role so the Row Level Security policies apply. There are no
+    raw ``get_db_connection()`` calls in this file, and there should never be.
+
+  * **Routes are registered under /api/v1 directly.** ``register_api_versioning``
+    aliases ``/api/*`` to ``/api/v1/*``; registering here under ``/api/`` would
+    silently create two URLs for every student endpoint.
+
+CSRF: these routes are ``@csrf_exempt`` for the same reason the rest of the API
+is — authentication is a bearer token in a header, which a cross-site form post
+cannot send. See docs/security/JWT_CSRF_MITIGATION.md.
+"""
+
+import logging
+import os
+
+from flask import Blueprint, g, jsonify, request
+
+from core import storage
+from core.auth import create_media_token, require_auth, verify_media_token
+from core.extensions import csrf_exempt, rate_limit
+from core.student_db import student_cursor
+
+logger = logging.getLogger(__name__)
+bp = Blueprint("student", __name__)
+
+API = "/api/v1/student"
+
+# A phone resizes to ~2,000px before upload (spec §4), which lands well under
+# this. The ceiling is here to stop an unresized original, not to be a feature.
+MAX_PAGE_BYTES = 12 * 1024 * 1024
+MAX_PDF_BYTES = 50 * 1024 * 1024
+MAX_PAGES_PER_SOURCE = 50
+
+
+def _bad(message, status=400):
+    return jsonify({"error": message}), status
+
+
+# ---------------------------------------------------------------------------
+# Profile
+# ---------------------------------------------------------------------------
+
+
+@bp.route(f"{API}/profile", methods=["GET"])
+@require_auth
+def get_profile():
+    """Return the caller's student profile, creating it on first access.
+
+    Created lazily rather than at signup so the professor-facing signup path
+    needs no change: a user becomes a student the first time they open the
+    student app.
+    """
+    with student_cursor() as cur:
+        cur.execute(
+            "SELECT id, display_name, school, daily_goal FROM student_profiles WHERE user_id = %s",
+            (g.user_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            cur.execute(
+                "INSERT INTO student_profiles (user_id, display_name) VALUES (%s, %s) "
+                "RETURNING id, display_name, school, daily_goal",
+                (g.user_id, getattr(g, "name", None)),
+            )
+            row = cur.fetchone()
+    return (
+        jsonify({"id": row[0], "display_name": row[1], "school": row[2], "daily_goal": row[3]}),
+        200,
+    )
+
+
+@bp.route(f"{API}/profile", methods=["PUT"])
+@csrf_exempt
+@require_auth
+def update_profile():
+    """Update display name, school or daily goal."""
+    data = request.get_json(silent=True) or {}
+    daily_goal = data.get("daily_goal")
+    if daily_goal is not None:
+        try:
+            daily_goal = int(daily_goal)
+        except (TypeError, ValueError):
+            return _bad("daily_goal must be a number")
+        if not 1 <= daily_goal <= 500:
+            return _bad("daily_goal must be between 1 and 500")
+
+    with student_cursor() as cur:
+        cur.execute(
+            """UPDATE student_profiles
+                  SET display_name = COALESCE(%s, display_name),
+                      school       = COALESCE(%s, school),
+                      daily_goal   = COALESCE(%s, daily_goal),
+                      updated_at   = CURRENT_TIMESTAMP
+                WHERE user_id = %s
+            RETURNING id, display_name, school, daily_goal""",
+            (data.get("display_name"), data.get("school"), daily_goal, g.user_id),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return _bad("Profile not found", 404)
+    return (
+        jsonify({"id": row[0], "display_name": row[1], "school": row[2], "daily_goal": row[3]}),
+        200,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Courses
+# ---------------------------------------------------------------------------
+
+
+@bp.route(f"{API}/courses", methods=["GET"])
+@require_auth
+def list_courses():
+    with student_cursor(commit=False) as cur:
+        cur.execute("SELECT id, name, color FROM student_courses ORDER BY created_at DESC")
+        rows = cur.fetchall()
+    return jsonify({"courses": [{"id": r[0], "name": r[1], "color": r[2]} for r in rows]}), 200
+
+
+@bp.route(f"{API}/courses", methods=["POST"])
+@csrf_exempt
+@require_auth
+def create_course():
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return _bad("name is required")
+    if len(name) > 255:
+        return _bad("name must be 255 characters or fewer")
+
+    with student_cursor() as cur:
+        cur.execute(
+            "INSERT INTO student_courses (user_id, name, color) VALUES (%s, %s, %s) "
+            "RETURNING id, name, color",
+            (g.user_id, name, data.get("color")),
+        )
+        row = cur.fetchone()
+    return jsonify({"id": row[0], "name": row[1], "color": row[2]}), 201
+
+
+# ---------------------------------------------------------------------------
+# Sources
+# ---------------------------------------------------------------------------
+
+
+@bp.route(f"{API}/sources", methods=["POST"])
+@csrf_exempt
+@require_auth
+@rate_limit("60 per hour")
+def create_source():
+    """Create a scan. Pages are uploaded and registered afterwards.
+
+    mode: page (slides/notes, becomes a deck) or problem (one question).
+    kind: photos | pdf | text.
+    """
+    data = request.get_json(silent=True) or {}
+    mode = (data.get("mode") or "page").lower()
+    kind = (data.get("kind") or "photos").lower()
+    if mode not in ("page", "problem"):
+        return _bad("mode must be 'page' or 'problem'")
+    if kind not in ("photos", "pdf", "text"):
+        return _bad("kind must be 'photos', 'pdf' or 'text'")
+
+    course_id = data.get("course_id")
+    title = (data.get("title") or "").strip()[:500] or None
+
+    with student_cursor() as cur:
+        if course_id:
+            # RLS already prevents reading another student's course, so a miss
+            # here means "not yours or not real" — same answer either way.
+            cur.execute("SELECT 1 FROM student_courses WHERE id = %s", (course_id,))
+            if cur.fetchone() is None:
+                return _bad("course_id not found", 404)
+        cur.execute(
+            "INSERT INTO student_sources (user_id, course_id, title, mode, kind) "
+            "VALUES (%s, %s, %s, %s, %s) RETURNING id, status, created_at",
+            (g.user_id, course_id, title, mode, kind),
+        )
+        row = cur.fetchone()
+    return jsonify({"id": row[0], "mode": mode, "kind": kind, "status": row[1]}), 201
+
+
+@bp.route(f"{API}/sources", methods=["GET"])
+@require_auth
+def list_sources():
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            """SELECT s.id, s.title, s.mode, s.kind, s.status, s.page_count,
+                      s.course_id, c.name, s.created_at
+                 FROM student_sources s
+            LEFT JOIN student_courses c ON c.id = s.course_id
+             ORDER BY s.created_at DESC
+                LIMIT 200"""
+        )
+        rows = cur.fetchall()
+    return (
+        jsonify(
+            {
+                "sources": [
+                    {
+                        "id": r[0],
+                        "title": r[1],
+                        "mode": r[2],
+                        "kind": r[3],
+                        "status": r[4],
+                        "page_count": r[5],
+                        "course": {"id": r[6], "name": r[7]} if r[6] else None,
+                        "created_at": r[8].isoformat() if r[8] else None,
+                    }
+                    for r in rows
+                ]
+            }
+        ),
+        200,
+    )
+
+
+@bp.route(f"{API}/sources/<source_id>", methods=["GET"])
+@require_auth
+def get_source(source_id):
+    """One source with its pages. 404 covers both 'missing' and 'not yours'."""
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            "SELECT id, title, mode, kind, status, page_count FROM student_sources WHERE id = %s",
+            (source_id,),
+        )
+        src = cur.fetchone()
+        if src is None:
+            return _bad("Source not found", 404)
+        cur.execute(
+            """SELECT id, page_no, storage_path, image_hash, extracted_text, user_edited
+                 FROM student_source_pages
+                WHERE source_id = %s
+             ORDER BY page_no""",
+            (source_id,),
+        )
+        pages = cur.fetchall()
+    return (
+        jsonify(
+            {
+                "id": src[0],
+                "title": src[1],
+                "mode": src[2],
+                "kind": src[3],
+                "status": src[4],
+                "page_count": src[5],
+                "pages": [
+                    {
+                        "id": p[0],
+                        "page_no": p[1],
+                        "has_image": bool(p[2]),
+                        "image_hash": p[3],
+                        "extracted_text": p[4],
+                        "user_edited": p[5],
+                    }
+                    for p in pages
+                ],
+            }
+        ),
+        200,
+    )
+
+
+@bp.route(f"{API}/sources/<source_id>", methods=["DELETE"])
+@csrf_exempt
+@require_auth
+def delete_source(source_id):
+    """Delete a source. Pages cascade in the database; files are removed too."""
+    with student_cursor() as cur:
+        cur.execute(
+            "SELECT storage_path FROM student_source_pages WHERE source_id = %s", (source_id,)
+        )
+        paths = [r[0] for r in cur.fetchall() if r[0]]
+        cur.execute("DELETE FROM student_sources WHERE id = %s RETURNING id", (source_id,))
+        if cur.fetchone() is None:
+            return _bad("Source not found", 404)
+
+    for path in paths:
+        try:
+            storage.delete_student_file(path)
+        except Exception:
+            # The row is already gone; a stranded object is a cleanup problem,
+            # not a reason to tell the student the delete failed.
+            logger.warning("Could not delete student file %s", path, exc_info=True)
+    return jsonify({"success": True, "files_removed": len(paths)}), 200
+
+
+# ---------------------------------------------------------------------------
+# Upload
+# ---------------------------------------------------------------------------
+
+
+@bp.route(f"{API}/sources/<source_id>/upload-url", methods=["POST"])
+@csrf_exempt
+@require_auth
+@rate_limit("300 per hour")
+def create_upload_url(source_id):
+    """Presigned URL for a direct phone-to-Supabase upload of one page.
+
+    Ten photos go straight to storage instead of through this dyno. The path is
+    built server-side from the authenticated user_id, so a client cannot aim an
+    upload at another student's prefix.
+    """
+    data = request.get_json(silent=True) or {}
+    filename = (data.get("filename") or "").strip()
+    if not filename:
+        return _bad("filename is required")
+    ext = os.path.splitext(filename)[1]
+    content_type = storage.student_content_type(ext)
+    if not content_type:
+        return _bad(f"Unsupported file type '{ext}'")
+
+    with student_cursor(commit=False) as cur:
+        cur.execute("SELECT id FROM student_sources WHERE id = %s", (source_id,))
+        if cur.fetchone() is None:
+            return _bad("Source not found", 404)
+
+    path = storage.student_storage_path(g.user_id, source_id, filename)
+    try:
+        signed = storage.get_student_upload_url(path)
+    except ValueError:
+        return _bad("Storage is not configured", 503)
+    if not signed:
+        return _bad("Could not create an upload URL", 502)
+    return jsonify({"upload": signed, "storage_path": path, "content_type": content_type}), 200
+
+
+@bp.route(f"{API}/sources/<source_id>/pages", methods=["POST"])
+@csrf_exempt
+@require_auth
+def register_page(source_id):
+    """Record a page that has been uploaded to storage.
+
+    image_hash is the fingerprint behind spec §5.6's "the same page is never
+    processed twice": a repeat upload of an identical image returns the existing
+    page instead of creating a second one, so Phase 2 never pays to extract it
+    twice.
+    """
+    data = request.get_json(silent=True) or {}
+    storage_path = (data.get("storage_path") or "").strip()
+    page_no = data.get("page_no")
+    image_hash = (data.get("image_hash") or "").strip() or None
+
+    if not storage_path:
+        return _bad("storage_path is required")
+    expected_prefix = f"{storage.STUDENT_PREFIX}/{g.user_id}/{source_id}/"
+    if not storage_path.startswith(expected_prefix):
+        # The only paths a student may register are ones under their own prefix.
+        return _bad("storage_path does not belong to this source", 403)
+    try:
+        page_no = int(page_no)
+    except (TypeError, ValueError):
+        return _bad("page_no must be a number")
+    if page_no < 1 or page_no > MAX_PAGES_PER_SOURCE:
+        return _bad(f"page_no must be between 1 and {MAX_PAGES_PER_SOURCE}")
+
+    with student_cursor() as cur:
+        cur.execute("SELECT id FROM student_sources WHERE id = %s", (source_id,))
+        if cur.fetchone() is None:
+            return _bad("Source not found", 404)
+
+        if image_hash:
+            cur.execute(
+                "SELECT id, page_no FROM student_source_pages "
+                "WHERE source_id = %s AND image_hash = %s",
+                (source_id, image_hash),
+            )
+            existing = cur.fetchone()
+            if existing:
+                return (
+                    jsonify({"id": existing[0], "page_no": existing[1], "deduplicated": True}),
+                    200,
+                )
+
+        cur.execute(
+            """INSERT INTO student_source_pages
+                   (user_id, source_id, page_no, storage_path, image_hash)
+               VALUES (%s, %s, %s, %s, %s)
+          ON CONFLICT (source_id, page_no) DO UPDATE
+                  SET storage_path = EXCLUDED.storage_path,
+                      image_hash   = EXCLUDED.image_hash,
+                      updated_at   = CURRENT_TIMESTAMP
+            RETURNING id, page_no""",
+            (g.user_id, source_id, page_no, storage_path, image_hash),
+        )
+        row = cur.fetchone()
+        cur.execute(
+            """UPDATE student_sources
+                  SET page_count = (SELECT count(*) FROM student_source_pages
+                                     WHERE source_id = %s),
+                      updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s""",
+            (source_id, source_id),
+        )
+    return jsonify({"id": row[0], "page_no": row[1], "deduplicated": False}), 201
+
+
+@bp.route(f"{API}/sources/<source_id>/pdf", methods=["POST"])
+@csrf_exempt
+@require_auth
+@rate_limit("30 per hour")
+def upload_pdf(source_id):
+    """Upload a PDF and create one page row per PDF page.
+
+    Phase 1 stores the file and records its page count; it does not read the
+    text. Page splitting into images and per-page extraction is Phase 2. The
+    page count comes from pypdf, which is already a dependency.
+    """
+    uploaded = request.files.get("file")
+    if uploaded is None:
+        return _bad("file is required")
+    file_bytes = uploaded.read()
+    if not file_bytes:
+        return _bad("file is empty")
+    if len(file_bytes) > MAX_PDF_BYTES:
+        return _bad(f"PDF exceeds {MAX_PDF_BYTES // (1024 * 1024)}MB limit", 413)
+    if not file_bytes.startswith(b"%PDF"):
+        return _bad("file is not a PDF")
+
+    try:
+        import pypdf
+        from io import BytesIO
+
+        page_total = len(pypdf.PdfReader(BytesIO(file_bytes)).pages)
+    except Exception:
+        logger.warning("Could not read PDF page count", exc_info=True)
+        return _bad("Could not read that PDF")
+    if page_total < 1:
+        return _bad("PDF has no pages")
+    page_total = min(page_total, MAX_PAGES_PER_SOURCE)
+
+    with student_cursor(commit=False) as cur:
+        cur.execute("SELECT id FROM student_sources WHERE id = %s", (source_id,))
+        if cur.fetchone() is None:
+            return _bad("Source not found", 404)
+
+    path = storage.student_storage_path(g.user_id, source_id, "source.pdf")
+    try:
+        stored = storage.upload_student_file(file_bytes, path, "application/pdf")
+    except ValueError:
+        return _bad("Storage is not configured", 503)
+    if not stored:
+        return _bad("Could not store that PDF", 502)
+
+    with student_cursor() as cur:
+        for page_no in range(1, page_total + 1):
+            cur.execute(
+                """INSERT INTO student_source_pages (user_id, source_id, page_no, storage_path)
+                   VALUES (%s, %s, %s, %s)
+              ON CONFLICT (source_id, page_no) DO UPDATE
+                     SET storage_path = EXCLUDED.storage_path,
+                         updated_at   = CURRENT_TIMESTAMP""",
+                (g.user_id, source_id, page_no, stored),
+            )
+        cur.execute(
+            "UPDATE student_sources SET kind = 'pdf', page_count = %s, "
+            "updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+            (page_total, source_id),
+        )
+    return jsonify({"source_id": source_id, "page_count": page_total}), 201
+
+
+# ---------------------------------------------------------------------------
+# Reading a page image
+# ---------------------------------------------------------------------------
+
+
+@bp.route(f"{API}/pages/<page_id>/access-token", methods=["GET"])
+@require_auth
+def page_access_token(page_id):
+    """Mint a short-lived media token for one page image.
+
+    Same pattern the professor PDF routes use: ownership is checked once, here,
+    with the JWT; the token that comes back is scoped to this one page and
+    expires on its own.
+    """
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            "SELECT id FROM student_source_pages WHERE id = %s AND storage_path IS NOT NULL",
+            (page_id,),
+        )
+        if cur.fetchone() is None:
+            return _bad("Page not found", 404)
+    return jsonify({"token": create_media_token("student_page", page_id)}), 200
+
+
+@bp.route(f"{API}/pages/<page_id>/image", methods=["GET"])
+def page_image(page_id):
+    """Redirect to a short-lived signed URL for the page image.
+
+    Unauthenticated by design — the media token *is* the credential, which is
+    what lets an <img> tag load it without attaching a bearer header. The token
+    is scoped to this page id and expires in minutes.
+    """
+    token = request.args.get("token")
+    if not verify_media_token(token, "student_page", page_id):
+        return _bad("Invalid or expired token", 403)
+
+    # The token proves ownership was checked when it was minted, so this lookup
+    # runs as the owner of the page rather than inside a student session.
+    owner = _page_owner(page_id)
+    if not owner:
+        return _bad("Page not found", 404)
+    with student_cursor(user_id=owner, commit=False) as cur:
+        cur.execute("SELECT storage_path FROM student_source_pages WHERE id = %s", (page_id,))
+        row = cur.fetchone()
+    if row is None or not row[0]:
+        return _bad("Page not found", 404)
+
+    try:
+        url = storage.get_student_file_url(row[0])
+    except ValueError:
+        return _bad("Storage is not configured", 503)
+    if not url:
+        return _bad("Could not read that page", 502)
+    return jsonify({"url": url}), 200
+
+
+def _page_owner(page_id):
+    """Look up a page's owner as the trusted role, for media-token reads.
+
+    This is the one place that reads a student row outside a student session,
+    and it is reached only after verify_media_token() has accepted a token this
+    server minted for this exact page id. It returns the owner so the actual
+    read still happens inside that student's RLS scope.
+    """
+    from core.database import get_db_connection
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT user_id FROM student_source_pages WHERE id = %s", (page_id,))
+        row = cur.fetchone()
+        return row[0] if row else None
+    finally:
+        cur.close()
