@@ -823,3 +823,39 @@ Demonstrated by reverting the constraint to its migration-016 form: 3 of the
 The wider lesson is recorded here because it will recur: **a mocked cursor
 proves nothing about SQL.** Anything that depends on a constraint, a column
 existing, or a type needs a test against a real database.
+
+---
+
+## D-037 — The job bodies are tested against a real database, not a mock cursor
+**Date:** 2026-11-24 · **Phase:** 4c follow-up · **Decided by:** Claude
+
+**Decided.** `tests/integration/test_student_worker_jobs.py` runs
+`extract_source`, `generate_source` and `solve_problem` against real
+Postgres, mocking only the two things that leave the machine — `core.storage`
+and `services.student.provider`. Every INSERT, UPDATE, CHECK constraint,
+foreign key and RLS policy the tasks touch is actually executed, and the
+assertions read rows back rather than inspecting calls.
+
+**Alternatives.** Keep mocking `student_cursor` and add more unit tests. Add
+a linter that checks SQL strings against the schema.
+
+**Why.** `tests/unit/test_student_worker.py` patches `student_cursor` with a
+`MagicMock`, which accepts any SQL at all: wrong column names, wrong
+placeholder counts, values no constraint allows. It is a good test of control
+flow and says nothing about whether the statements are valid. That is not a
+theoretical weakness — it is why Phase 4b's `status = 'solving'` reached
+production as a 500.
+
+Demonstrated rather than asserted. With a column renamed to `rubric_pointz`
+in the exercise INSERT, the new integration tests fail and **the 21 old unit
+tests all pass**. With `_set_source_status(..., "finished")`, seven of the new
+tests fail.
+
+The unit tests stay. They are fast and they cover branches that are awkward
+to set up for real (a storage outage, an exhausted retry budget). The point is
+that they are no longer the only thing standing between a bad statement and a
+student.
+
+Coverage of `workers/student_tasks.py` went 59% → 78% as a side effect, which
+is not the reason — the reason is that the uncovered lines were the ones that
+write to the database.

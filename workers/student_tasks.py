@@ -66,6 +66,45 @@ def _set_job(cur, job_id, **fields):
     cur.execute(f"UPDATE student_jobs SET {', '.join(sets)} WHERE id = %s", values)  # nosec B608
 
 
+def _log_ai_call(cur, user_id, job_id, meta, error=None):
+    """Record one provider call in student_ai_logs.
+
+    The table has been in the schema since migration 016 with nothing writing
+    to it (gap audit G-4). It is worth filling rather than dropping for one
+    reason: `student_jobs.provider` / `.model` record only the *last* model a
+    job used, so a job that fell back shows the fallback and no trace that the
+    primary failed. That is precisely the failure the fallback chain exists
+    for, and without this row we cannot tell how often it happens.
+
+    It deliberately does not carry tokens: `student_jobs.tokens_in` /
+    `tokens_out` already total them per job, which is what D-007 needs to set
+    the page limit, and duplicating them per call would be two numbers to
+    disagree with each other.
+
+    Never raises. A failure to write a log line must not fail a student's
+    scan — the work is already done by the time this is called.
+    """
+    if not meta:
+        return
+    try:
+        cur.execute(
+            """INSERT INTO student_ai_logs
+                   (user_id, job_id, prompt_version, provider, model, latency_ms, error)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+            (
+                user_id,
+                job_id,
+                (meta.get("prompt_version") or "")[:20] or None,
+                meta.get("provider"),
+                meta.get("model"),
+                meta.get("latency_ms"),
+                (str(error)[:2000] if error else None),
+            ),
+        )
+    except Exception:  # pragma: no cover - logging must never break the job
+        logger.warning("Could not write an ai_log row for job %s", job_id, exc_info=True)
+
+
 def _set_source_status(cur, source_id, status):
     """Move a source to a new status, refusing one the database would reject.
 
@@ -262,6 +301,12 @@ def extract_source(self, user_id, source_id, job_id):
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             finished_at="NOW",
+        )
+        _log_ai_call(
+            cur,
+            user_id,
+            job_id,
+            {"provider": used_provider, "model": used_model, "prompt_version": "extract_page.v1"},
         )
         # Phase 3 will insert 'generating' between these two.
         _set_source_status(cur, source_id, "ready")
@@ -542,6 +587,16 @@ def generate_source(self, user_id, source_id, job_id, regenerate=False):
             rejected_samples=json.dumps(result.rejected_samples()),
             finished_at="NOW",
         )
+        _log_ai_call(
+            cur,
+            user_id,
+            job_id,
+            {
+                "provider": result.provider,
+                "model": result.model,
+                "prompt_version": provider.GENERATE_PROMPT_VERSION,
+            },
+        )
         _set_source_status(cur, source_id, "ready")
 
     logger.info(
@@ -712,6 +767,7 @@ def solve_problem(self, user_id, source_id, job_id):
             items_rejected=verdict["steps_total"] - verdict["steps_verified"],
             finished_at="NOW",
         )
+        _log_ai_call(cur, user_id, job_id, meta)
         _set_source_status(cur, source_id, "ready")
 
     if verdict["mismatch"]:

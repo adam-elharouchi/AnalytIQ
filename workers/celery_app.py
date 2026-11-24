@@ -52,6 +52,10 @@ celery_app.conf.task_routes = {
     # AI budget independently (docs/DECISIONS.md D-007).
     "workers.student_tasks.extract_source": {"queue": "student_extract"},
     "workers.student_tasks.generate_source": {"queue": "student_extract"},
+    # Phase 4b added this one and did not route it, so it fell to the default
+    # `celery` queue — it ran, but behind whatever professor work was queued,
+    # which is the exact thing the separate queue above exists to prevent.
+    "workers.student_tasks.solve_problem": {"queue": "student_extract"},
 }
 
 # Periodic task schedule (requires celery beat)

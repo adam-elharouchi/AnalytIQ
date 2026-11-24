@@ -766,3 +766,67 @@ table (G-4), `POST /exercises/<id>/attempt` spends money with no rate limit
 the student schema is absent from `DATABASE_SCHEMA.md` (G-7), and
 `workers/student_tasks.py` is the least-covered module in the stack at 59%
 (G-11).
+
+---
+
+# 2026-11-24 — Audit backlog (A), before Phase 5
+
+Six of the sixteen gap-audit findings closed. Ordered by risk, not by effort.
+
+**The worker is tested against a real database now (G-11, D-037).** The point
+is not the coverage number, though it went 59% → 78%. It is that
+`tests/unit/test_student_worker.py` mocks `student_cursor`, and a `MagicMock`
+accepts any SQL you hand it — which is exactly how Phase 4b's `'solving'`
+status reached production. The new
+`tests/integration/test_student_worker_jobs.py` runs all three job bodies
+against real Postgres with only storage and the provider mocked, and asserts
+on rows read back.
+
+Proven, not claimed: rename a column to `rubric_pointz` in the exercise
+INSERT and the new tests fail while **all 21 old unit tests pass**. Write an
+invalid status and seven new tests fail.
+
+**`solve_problem` now goes to the student queue (G-3).** It was never added to
+`task_routes`, so it fell to the default `celery` queue — it ran, but behind
+professor work, which is the one thing the separate queue exists to prevent.
+`tests/unit/test_celery_queue_routing.py` reads the worker's actual `-Q` out
+of `render.yaml` and checks it against the declared routes, so configuration
+and code cannot drift apart again. It catches both of this project's historical
+versions of this bug: removing the route fails 2 tests, removing `-Q`
+altogether fails 3.
+
+**`student_ai_logs` is no longer a dead table (G-4).** Written now from all
+three jobs. Deliberately without token counts: `student_jobs` already totals
+those per job, and two sources for one number would disagree. What it adds is
+the thing job-level columns cannot have — `student_jobs.provider`/`model`
+record only the model that *finished*, so a job that fell back leaves no trace
+that the primary failed, which is precisely the failure the fallback chain
+exists for. `_log_ai_call` never raises; a missing log line must not fail a
+scan that already succeeded.
+
+**`POST /exercises/<id>/attempt` is rate-limited (G-5)**, at 120/hour. It has
+spent money per request since Phase 4c and was the only AI-spending student
+route without one.
+
+**`RUN_MIGRATIONS_ON_BOOT=false` in render.yaml (G-6).** `preDeployCommand`
+already runs `db_migrate.py`, which exits non-zero and blocks a deploy; the
+boot-time runner only logs a warning. One gate is enough and it should be the
+one that can fail loudly. The comment above `preDeployCommand` has asked for
+this change since it was written.
+
+**The student schema is documented (G-7).** All 13 tables, in
+`DATABASE_SCHEMA.md`. The generator already errored on an undescribed table —
+nobody had run it since migration 016 — so the fix was to add them to
+`scripts/dump_schema_doc.py` and regenerate. 33 documented tables + 13 student
+= 46, which matches the database exactly.
+
+**Tests: 1584 passed, 12 skipped, 0 failed** (1563 before). flake8, black
+(pinned 23.12.1) and bandit all clean.
+
+**Still open from the audit:** no e2e test touches the mobile app (G-12), the
+`student-` JavaScript prefix covers two different products (G-13), 36
+env-backed settings are undocumented in `.env.example` (G-9), the README does
+not mention the student app (G-10), `docs/AUDIT.md` still reads as a Phase 0
+snapshot (G-8), and the two product questions for Adam: a student still lands
+on the professor platform after login (G-14), and courses and profile have
+APIs with no UI (G-15).
