@@ -548,3 +548,181 @@ def generate_source(self, user_id, source_id, job_id, regenerate=False):
         "chunks_failed": result.chunks_failed,
         "protected": len(protected),
     }
+
+
+# ---------------------------------------------------------------------------
+# Solve mode (spec §8.5, Phase 4b)
+# ---------------------------------------------------------------------------
+
+
+def _store_solution(cur, user_id, source_id, proposed, verdict):
+    """Write one solution row. Returns its id.
+
+    `proposed` is the model's response (problem text, prose answer); `verdict`
+    is what services/student/solve.py computed. The split in the row mirrors
+    the split in responsibility: `ai_answer` is what the model claimed,
+    `computed_answer` is what the engine worked out, and the two are stored
+    separately on purpose so a disagreement is a fact in the database rather
+    than something resolved silently at write time.
+    """
+    import json
+
+    cur.execute(
+        "INSERT INTO student_solutions "
+        "(user_id, source_id, problem_latex, steps, computed_answer, ai_answer, "
+        " verified, method, mismatch_logged, steps_total, steps_verified, unverified_reason) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        (
+            user_id,
+            source_id,
+            proposed.get("problem_latex") or proposed.get("problem"),
+            json.dumps(verdict["steps"]),
+            verdict["computed_answer"],
+            proposed.get("final_answer"),
+            verdict["verified"],
+            verdict["method"],
+            verdict["mismatch"],
+            verdict["steps_total"],
+            verdict["steps_verified"],
+            verdict["unverified_reason"],
+        ),
+    )
+    return cur.fetchone()[0]
+
+
+@shared_task(bind=True, name="workers.student_tasks.solve_problem", max_retries=2)
+def solve_problem(self, user_id, source_id, job_id):
+    """Read one problem from a photographed page and verify a solution for it.
+
+    Same contract as extraction: **a photo is never lost.** Every failure path
+    leaves the job either retryable or explicitly `failed` with a reason the
+    student can read.
+
+    Note what is *not* a failure here. A solution where the engine could not
+    check every step still succeeds — it is stored with `verified = false` and
+    a reason, and the job is `done`. Treating an unverified solution as an
+    error would either hide it from the student or throw it away, and spec
+    §8.5's whole point is that it comes back labelled instead.
+    """
+    from services.student import solve
+
+    logger.info("Solving source %s for %s (job %s)", source_id, user_id, job_id)
+
+    with student_cursor(user_id) as cur:
+        _set_job(cur, job_id, status="running", started_at="NOW", celery_task_id=self.request.id)
+        cur.execute(
+            "SELECT id, storage_path FROM student_source_pages "
+            "WHERE source_id = %s ORDER BY page_no LIMIT 1",
+            (source_id,),
+        )
+        page = cur.fetchone()
+
+    if not page or not page[1]:
+        with student_cursor(user_id) as cur:
+            _set_job(cur, job_id, status="failed", error="No page to solve", finished_at="NOW")
+            _set_source_status(cur, source_id, "failed")
+        return {"ok": False, "error": "no page"}
+
+    storage_path = page[1]
+
+    try:
+        from core import storage
+    except Exception as exc:  # pragma: no cover - import is always available
+        raise RuntimeError(_STORAGE_IMPORT_ERROR) from exc
+
+    try:
+        image_bytes = storage.download_student_file(storage_path)
+        if not image_bytes:
+            raise RuntimeError("Could not read the uploaded photo from storage")
+
+        with student_cursor(user_id) as cur:
+            usage.check_allowance(cur, user_id, 1)
+
+        proposed, meta = provider.solve_problem(image_bytes, _media_type_for(storage_path))
+
+    except usage.UsageLimitExceeded as exc:
+        with student_cursor(user_id) as cur:
+            _set_job(cur, job_id, status="failed", error=str(exc), finished_at="NOW")
+        return {"ok": False, "error": "limit reached"}
+
+    except provider.ProviderUnavailable as exc:
+        # Retryable: the photo is intact in storage, so nothing is lost.
+        logger.error("Solve unavailable for source %s: %s", source_id, exc)
+        if self.request.retries < self.max_retries:
+            with student_cursor(user_id) as cur:
+                _set_job(cur, job_id, status="queued", error=f"Retrying: {exc}")
+            raise self.retry(exc=exc, countdown=30 * (self.request.retries + 1))
+        with student_cursor(user_id) as cur:
+            _set_job(cur, job_id, status="failed", error=str(exc), finished_at="NOW")
+        return {"ok": False, "error": "provider unavailable"}
+
+    except Exception as exc:
+        logger.error("Solve failed for source %s", source_id, exc_info=True)
+        with student_cursor(user_id) as cur:
+            _set_job(cur, job_id, status="failed", error=str(exc)[:500], finished_at="NOW")
+        return {"ok": False, "error": str(exc)[:200]}
+
+    # The model declined. That is an answer, not an error: a blurry photo does
+    # not get sharper on a retry, so tell the student instead of burning the
+    # retry budget.
+    if proposed.get("cannot_solve") and not proposed.get("steps"):
+        with student_cursor(user_id) as cur:
+            _set_job(
+                cur,
+                job_id,
+                status="failed",
+                error=proposed["cannot_solve"][:500],
+                provider=meta.get("provider"),
+                model=meta.get("model"),
+                tokens_in=meta.get("tokens_in") or 0,
+                tokens_out=meta.get("tokens_out") or 0,
+                finished_at="NOW",
+            )
+            usage.record_pages(cur, user_id, 1)
+        return {"ok": False, "error": proposed["cannot_solve"][:200], "cannot_solve": True}
+
+    # Everything above was about getting a well-shaped proposal. This is where
+    # the numbers actually come from.
+    verdict = solve.verify_solution(proposed.get("steps"), ai_answer=proposed.get("final_answer"))
+
+    with student_cursor(user_id) as cur:
+        solution_id = _store_solution(cur, user_id, source_id, proposed, verdict)
+        usage.record_pages(cur, user_id, 1)
+        _set_job(
+            cur,
+            job_id,
+            status="done",
+            provider=meta.get("provider"),
+            model=meta.get("model"),
+            tokens_in=meta.get("tokens_in") or 0,
+            tokens_out=meta.get("tokens_out") or 0,
+            items_generated=verdict["steps_verified"],
+            items_rejected=verdict["steps_total"] - verdict["steps_verified"],
+            finished_at="NOW",
+        )
+        _set_source_status(cur, source_id, "ready")
+
+    if verdict["mismatch"]:
+        # Worth a log line of its own: a run of these means the prompt is
+        # letting the model do arithmetic it should be leaving to the engine.
+        logger.warning(
+            "Solution %s: model said %r, engine computed %r",
+            solution_id,
+            (proposed.get("final_answer") or "")[:80],
+            (verdict["computed_answer"] or "")[:80],
+        )
+
+    logger.info(
+        "Solved source %s: %d/%d steps verified, verified=%s",
+        source_id,
+        verdict["steps_verified"],
+        verdict["steps_total"],
+        verdict["verified"],
+    )
+    return {
+        "ok": True,
+        "solution_id": solution_id,
+        "verified": verdict["verified"],
+        "steps_verified": verdict["steps_verified"],
+        "steps_total": verdict["steps_total"],
+    }

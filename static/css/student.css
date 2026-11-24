@@ -297,3 +297,110 @@
 @media (prefers-reduced-motion: reduce) {
   .stu-btn, .stu-progress__bar { transition: none; }
 }
+
+/* ---------------------------------------------------------------------------
+   Solve mode (Phase 4b)
+
+   The visual job here is one thing: a step the engine could not check must not
+   look like a step it did. A verified step shows a computed value in monospace;
+   an unchecked one gets a warning rule down its left edge and says so in words.
+   Same information the API returns, same three outcomes, no green badge over a
+   number nobody verified.
+
+   Colours come from the tokens in styles.css (D-004) — nothing new is defined.
+   --------------------------------------------------------------------------- */
+
+.stu-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.stu-card--note { border-left: 3px solid var(--color-info-border); }
+.stu-card--warn { border-left: 3px solid var(--color-warning); }
+
+.stu-card--link {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+}
+.stu-card--link:hover { border-color: var(--color-primary); }
+
+.stu-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: stu-step;
+  display: grid;
+  gap: var(--spacing-sm);
+}
+
+.stu-step {
+  counter-increment: stu-step;
+  position: relative;
+  /* A grid item's default min-width is auto, i.e. min-content — which for a
+     long expression is the whole string. Without this the item refuses to
+     shrink and the *page* scrolls sideways instead. Measured: 400px of
+     content in a 390px viewport before this line existed. */
+  min-width: 0;
+  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) 2.4rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+/* The step number sits in the gutter rather than in the text flow, so a long
+   explanation wraps under itself and not under the number. */
+.stu-step::before {
+  content: counter(stu-step);
+  position: absolute;
+  left: 0.65rem;
+  top: var(--spacing-sm);
+  width: 1.3rem;
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.stu-step--unchecked {
+  border-left: 3px solid var(--color-warning);
+}
+
+.stu-step__explain { line-height: 1.45; }
+
+.stu-step__expr {
+  margin-top: 0.35rem;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.stu-step__result {
+  margin-top: 0.3rem;
+  font-size: var(--font-size-base);
+  color: var(--text-primary);
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.stu-step__reason {
+  margin-top: 0.35rem;
+  font-size: var(--font-size-sm);
+  color: var(--color-warning-text);
+}
+
+/* A step with nothing to compute is ordinary, not a problem — so it gets the
+   muted treatment rather than the warning one. */
+.stu-step__reason--prose { color: var(--text-secondary); }
+
+.stu-answer {
+  margin-top: 0.3rem;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

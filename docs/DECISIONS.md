@@ -590,3 +590,113 @@ pointing at nothing the day it is deleted.
 **Still to do by hand:** GoDaddy currently forwards `.org` to `.com`. That
 forward has to be replaced with DNS pointing at the app for any of this to
 take effect.
+
+---
+
+## D-029 — The model proposes expressions; the engine produces every number
+**Date:** 2026-11-24 · **Phase:** 4b · **Decided by:** Claude (pattern set in Phase 3)
+
+**Decided.** In solve mode the model returns steps of the form
+`{"explain": ..., "expression": ...}` and nothing else. There is no field for
+it to write a value into. `services/student/solve.py` parses each expression,
+computes it with SymPy, and writes `result` itself. A `result` that arrives
+from the model is stripped in `provider.normalise_solve`, before any other
+code sees it.
+
+**Alternatives.** Let the model show its working and check the final answer
+only. Let it supply values and flag disagreements.
+
+**Why.** This is Phase 3's source-quote rule applied to arithmetic: do not
+validate what the model claims, construct the trusted field yourself. Checking
+only the final answer leaves every intermediate number unverified, and those
+are what a student copies into their own working. Stripping the field at the
+earliest point means no code downstream has to remember that it is
+untrustworthy — a rule enforced by the data shape rather than by discipline.
+
+The visible consequence is `student_solutions.ai_answer` and
+`computed_answer` being separate columns. A disagreement is a fact in the
+database (`mismatch_logged`), not something resolved silently at write time.
+
+---
+
+## D-030 — Three outcomes, and "unverified" is a first-class one
+**Date:** 2026-11-24 · **Phase:** 4b · **Decided by:** Claude
+
+**Decided.** A solve ends as *verified*, *verified with the AI corrected*, or
+*unverified*. An unverified solution is still stored, still shown, and the job
+still reports `done`. `verified` stays false, `unverified_reason` names the
+step that defeated the engine, and the UI marks that step specifically.
+
+**Alternatives.** Fail the job. Hide unverified solutions. Show them without
+distinction.
+
+**Why.** Spec §8.5's point is that a problem the engine cannot check comes back
+*labelled*, not silently trusted. Failing the job would either hide the
+solution or lose it, and the student would learn nothing about which step was
+the problem. Showing it undistinguished would make the green badge meaningless,
+which is the difference between this and a chatbot.
+
+Migration 020 adds `steps_total`, `steps_verified` and `unverified_reason` for
+this: one boolean cannot tell "4 of 6 steps checked" apart from "nothing could
+be checked".
+
+---
+
+## D-031 — SymPy runs in a child process with a hard deadline
+**Date:** 2026-11-24 · **Phase:** 4b · **Decided by:** Adam (asked, chose the child process)
+
+**Decided.** Every solution's expressions are evaluated in one forked child
+process under a single wall-clock budget (`STUDENT_SOLVE_TIMEOUT_SECONDS`,
+default 20s). Results stream back as each step lands, so a timeout keeps the
+steps that finished. The child is killed with SIGKILL and exits via `os._exit`.
+
+**Alternatives.** In-thread with a soft timeout (simpler, but a pathological
+integral wedges a Celery worker). `signal.alarm` (unreliable off the main
+thread, which is where a worker runs). A process per step (~100ms of startup
+each, which would dominate the actual maths).
+
+**Why.** SymPy is pure Python with no cooperative cancellation: some integrals
+genuinely never finish. A hard deadline is the only bound that holds, and a
+separate process is the only place a hard deadline can be enforced. The same
+mechanism contains the parse risk in D-032, so one piece of machinery answers
+two problems.
+
+`os._exit` rather than a normal return is load-bearing and easy to lose: the
+child is forked from a process holding a psycopg2 connection pool, and a normal
+interpreter shutdown would run atexit handlers that close sockets the *parent*
+is still using.
+
+`fork` rather than `spawn` because spawn re-imports SymPy per solve, about a
+second of pure waste; the code falls back to the platform default where fork
+does not exist.
+
+---
+
+## D-032 — Expressions are screened before parsing, and parsed with no globals
+**Date:** 2026-11-24 · **Phase:** 4b · **Decided by:** Claude
+
+**Decided.** Two layers. First, `screen_expression` rejects anything outside a
+character whitelist — no underscores, no quotes, no attribute access (a dot is
+a decimal point and nothing else), no Python keywords, bounded length. Then
+`parse_expr` runs with `global_dict={}` and an explicit `local_dict`, so a name
+resolves only to something on the whitelist.
+
+**Alternatives.** `sympify` on the model's string. Screening alone. An empty
+global_dict alone.
+
+**Why.** Parsing untrusted text with SymPy is `eval` with extra steps, and the
+classic escape needs no imports at all:
+`x.__class__.__bases__[0].__subclasses__()` walks from a Symbol to anything
+loaded in the interpreter. Screening alone would be one regex mistake away from
+code execution. An empty global_dict alone does not stop attribute access on a
+parsed object. Together, either layer failing is survivable — and the child
+process from D-031 is a third.
+
+`tests/unit/test_solve_verify.py::TestScreening` is the regression suite,
+written as attacks rather than as assertions about the implementation, so it
+keeps its meaning if the screener is rewritten. One test deliberately bypasses
+screening to prove the second layer holds on its own.
+
+The practical cost: a step cannot assign variables, and no reachable function
+may have an underscore in its name. Both are stated in the prompt, and
+`test_finance.py` asserts the second so the constraint cannot drift.

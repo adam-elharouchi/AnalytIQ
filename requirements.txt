@@ -7,6 +7,7 @@ gunicorn>=23.0.0,<24.0.0      # PYSEC-2026-1433/1434 (HTTP request smuggling)
 google-generativeai>=0.3.1
 pypdf>=6.21.1,<7.0.0          # ~35 crafted-PDF DoS advisories (we parse uploads)
 fsrs>=6.3.3,<7.0.0            # spaced repetition (spec §6); SM-2 fallback in services/student/scheduling.py
+sympy>=1.14.0,<2.0.0          # solve-mode verification (spec §8.5); imported lazily in services/student/solve.py
 resend>=1.0.0
 Flask-WTF==1.2.1
 bcrypt==4.1.2

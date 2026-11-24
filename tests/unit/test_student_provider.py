@@ -241,6 +241,83 @@ class TestPdfExtraction:
                 provider.extract_pdf(b"%PDF-")
 
 
+class TestSolveProposal:
+    """provider.solve_problem shapes a proposal; it never judges one.
+
+    Every assertion here is about *shape*. Whether the maths is right is
+    services/student/solve.py's job, and keeping that boundary clean is what
+    stops a "well-formed" response being mistaken for a correct one.
+    """
+
+    def _call(self, payload):
+        def call(prompt, media_bytes=None, media_type=None, model=None, timeout=None):
+            return (payload, {"model": model, "provider": "gemini"}, 5)
+
+        with patch.object(provider, "_call_gemini", call):
+            return provider.solve_problem(b"jpeg", "image/jpeg")
+
+    def test_a_well_formed_proposal_comes_back_normalised(self):
+        fields, meta = self._call(
+            {
+                "problem": "Solve x^2 = 4",
+                "problem_latex": "x^{2} = 4",
+                "topic": "algebra",
+                "steps": [
+                    {"explain": "Set up", "expression": None},
+                    {"explain": "Solve", "expression": "  solve(x**2 - 4, x)  "},
+                ],
+                "final_answer": "x = 2 or x = -2",
+            }
+        )
+        assert fields["problem"] == "Solve x^2 = 4"
+        assert fields["steps"][1]["expression"] == "solve(x**2 - 4, x)"
+        assert fields["steps"][0]["expression"] is None
+        assert meta["prompt_version"] == provider.SOLVE_PROMPT_VERSION
+
+    def test_a_result_the_model_sent_is_dropped_here(self):
+        """The model has no field for a number, at the earliest possible point.
+
+        Stripping it in the provider rather than in the verifier means no code
+        downstream has to remember that the field is untrustworthy.
+        """
+        fields, _meta = self._call(
+            {
+                "problem": "Multiply",
+                "steps": [{"explain": "Times", "expression": "127 * 43", "result": "5000",
+                           "verified": True}],
+                "final_answer": "5000",
+            }
+        )
+        assert "result" not in fields["steps"][0]
+        assert "verified" not in fields["steps"][0]
+
+    def test_a_declining_response_is_accepted_not_retried(self):
+        """A blurry photo is an answer, not a malformed response."""
+        fields, _meta = self._call(
+            {"steps": [], "cannot_solve": "The photo is too dark to read the numbers"}
+        )
+        assert fields["steps"] == []
+        assert "too dark" in fields["cannot_solve"]
+
+    def test_no_steps_and_no_reason_is_a_bad_response(self):
+        with pytest.raises(provider.ProviderUnavailable):
+            self._call({"steps": []})
+
+    def test_a_step_with_no_explanation_is_a_bad_response(self):
+        with pytest.raises(provider.ProviderUnavailable):
+            self._call({"steps": [{"explain": "", "expression": "1+1"}]})
+
+    def test_steps_as_the_wrong_type_is_a_bad_response(self):
+        with pytest.raises(provider.ProviderUnavailable):
+            self._call({"steps": "solve it"})
+
+    def test_normalise_survives_junk(self):
+        """A model can return anything; this must not raise."""
+        assert provider.normalise_solve(None)["steps"] == []
+        assert provider.normalise_solve({"steps": ["not a dict", 7]})["steps"] == []
+        assert provider.normalise_solve({"problem": "   "})["problem"] is None
+
+
 class TestStubs:
     def test_grade_answer_is_still_an_explicit_stub(self):
         """Not silently returning empty: a missing phase should be loud.

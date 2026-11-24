@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 EXTRACT_PROMPT_VERSION = "extract_page.v1"
 EXTRACT_PDF_PROMPT_VERSION = "extract_pdf.v1"
 GENERATE_PROMPT_VERSION = "generate_items.v1"
+SOLVE_PROMPT_VERSION = "solve_problem.v1"
 
 #: Last-resort timeout if configuration is missing or nonsensical. A request
 #: with no timeout never returns, which is worse than one that fails.
@@ -429,6 +430,87 @@ def generate_items(chunk_text, heading=None):
     )
 
 
-def grade_answer(*_args, **_kwargs):  # pragma: no cover - Phase 4
+def solve_problem(media_bytes, media_type):
+    """Read one problem from an image and propose steps. Returns (fields, meta).
+
+    As with generate_items, the response is *not* trusted here. The model
+    proposes an `expression` per step and this function only checks the shape;
+    services/student/solve.py computes every value and decides what is
+    verified. A step that arrives with a `result` has it discarded — see the
+    "the model never supplies a number" contract in that module.
+
+    A model that declines (unreadable photo, a problem it cannot set up) is a
+    legitimate answer, not a bad response: `steps` is empty and `cannot_solve`
+    says why. Validation therefore accepts that shape rather than retrying
+    against a photo that will not get sharper on the second attempt.
+    """
+
+    def _must_be_a_solve(result):
+        if not isinstance(result, dict):
+            raise ProviderBadResponse("solve response was not an object")
+        steps = result.get("steps")
+        if steps is None and not result.get("cannot_solve"):
+            raise ProviderBadResponse("solve response had neither steps nor cannot_solve")
+        if steps is not None and not isinstance(steps, list):
+            raise ProviderBadResponse("solve response steps was not a list")
+        if not steps and not result.get("cannot_solve"):
+            raise ProviderBadResponse("solve returned no steps and gave no reason")
+        for step in steps or []:
+            if not isinstance(step, dict):
+                raise ProviderBadResponse("a solve step was not an object")
+            if not str(step.get("explain") or "").strip():
+                raise ProviderBadResponse("a solve step had no explanation")
+
+    parsed, meta = call_with_fallback(
+        _load_prompt(SOLVE_PROMPT_VERSION),
+        media_bytes=media_bytes,
+        media_type=media_type,
+        validate=_must_be_a_solve,
+    )
+    meta["prompt_version"] = SOLVE_PROMPT_VERSION
+    return normalise_solve(parsed), meta
+
+
+def normalise_solve(parsed):
+    """Coerce a solve response into the shape the verifier and database expect.
+
+    Drops anything the model should not be supplying: a `result` or `verified`
+    on a step is removed here rather than later, so no code downstream has to
+    remember that those fields are untrustworthy.
+    """
+    parsed = parsed if isinstance(parsed, dict) else {}
+
+    steps = []
+    for raw in parsed.get("steps") or []:
+        if not isinstance(raw, dict):
+            continue
+        expression = raw.get("expression")
+        steps.append(
+            {
+                "explain": str(raw.get("explain") or "").strip(),
+                "expression": (
+                    expression.strip()
+                    if isinstance(expression, str) and expression.strip()
+                    else None
+                ),
+            }
+        )
+
+    def text(key):
+        value = parsed.get(key)
+        return value.strip() if isinstance(value, str) and value.strip() else None
+
+    return {
+        "problem": text("problem"),
+        "problem_latex": text("problem_latex"),
+        "topic": text("topic"),
+        "steps": steps,
+        "final_answer": text("final_answer"),
+        "note": text("note"),
+        "cannot_solve": text("cannot_solve"),
+    }
+
+
+def grade_answer(*_args, **_kwargs):  # pragma: no cover - Phase 4c
     """Score a free-text answer against a rubric. Built in Phase 4c (D-011)."""
     raise NotImplementedError("grade_answer lands in Phase 4c")
