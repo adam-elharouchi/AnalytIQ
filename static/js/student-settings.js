@@ -132,6 +132,27 @@
     });
   }
 
+  /* The way back to the professor platform (D-046).
+   *
+   * Hidden by default and only shown for an account that has both
+   * products: offering a student a switch to a platform they cannot use
+   * would be an invitation to a locked door.
+   *
+   * Switching records the preference as well as navigating, so the next
+   * sign-in on this device goes straight to the platform. "Switch" that
+   * did not stick would have to be done again every time.
+   */
+  function wireSurfaceSwitch() {
+    if (!el.surfaceCard || !el.surfaceSwitch) return;
+    if (typeof isStudentOnly !== 'function' || isStudentOnly()) return;
+
+    el.surfaceCard.hidden = false;
+    el.surfaceSwitch.addEventListener('click', function () {
+      rememberSurface(SURFACE_PORTAL);
+      window.location.href = homeForSurface(SURFACE_PORTAL);
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     el = {
       error: document.getElementById('stu-error'),
@@ -147,12 +168,15 @@
       install: document.getElementById('set-install'),
       installIos: document.getElementById('set-install-ios'),
       reset: document.getElementById('set-reset'),
-      signout: document.getElementById('set-signout')
+      signout: document.getElementById('set-signout'),
+      surfaceCard: document.getElementById('set-surface-card'),
+      surfaceSwitch: document.getElementById('set-surface-switch')
     };
 
     el.save.addEventListener('click', saveProfile);
     el.courseAdd.addEventListener('click', addCourse);
     wireInstall();
+    wireSurfaceSwitch();
 
     el.reset.addEventListener('click', function () {
       var done = window.analytiqResetApp ? window.analytiqResetApp() : Promise.resolve();

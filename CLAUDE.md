@@ -28,6 +28,11 @@ supplies it.
 | `/professor` | the professor platform |
 | `/student/home` | 301 → `/` (old manifest `start_url`) |
 
+An account that can use both products picks one at `/choose`, remembered
+per device in `localStorage` under `analytiq.surface` (D-046). The
+helpers for that live in `static/js/constants.js` — not `auth.js`, which
+the student app does not load. Do not move them.
+
 Both redirects are load-bearing: `/home` is in professors' bookmarks and
 `/student/home` is the `start_url` of every phone that installed the app
 before 2026-11-24. The manifest's `id` is still `/student/home` on
@@ -176,13 +181,6 @@ branch from the latest `main` rather than building on merged history.
 
 Do not decide these unilaterally; they are product calls.
 
-- **Where sign-in sends a non-student account.** D-045 fixed the
-  addresses, but `homeForCurrentUser()` still routes by role (D-038), so
-  signing in with Adam's own account lands on `/professor` rather than
-  the app. He can reach the app by opening `/`, which has no role check —
-  it is one extra step, not a wall. Worth asking him before changing,
-  since professors signing in to the student app would be the other
-  half of the same problem.
 - **App Store publication.** The goal is a real iOS app. The PWA is
   installable; Capacitor would wrap it, but building and signing need a
   Mac and an Apple Developer account. Not started.

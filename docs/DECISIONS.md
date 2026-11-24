@@ -1132,3 +1132,60 @@ is still parked.
 segments deep. Put the marketing page at `/home` as originally sketched.
 Serve marketing to logged-out visitors at `/` and the app to signed-in
 ones — offered, and declined in favour of deleting the page outright.
+
+---
+
+## D-046 — A dual-access account chooses its product, once per device
+**Date:** 2026-11-24 · **Phase:** 5 (fix) · **Decided by:** Adam
+
+**Decided.** An account that can use both products is asked which one it
+wants, at `/choose`, and the answer is remembered for that device. A
+student account is never asked: it has one product, and offering the
+other would be an invitation to a locked door.
+
+| Account | After sign-in |
+|---|---|
+| student | `/` — the app, no question |
+| anything else, no preference yet | `/choose` |
+| anything else, preference set | `/` or `/professor` |
+
+Switching is available in both directions and always records the
+choice: a card in the student app's settings (hidden for students), and
+a **Study** link in the professor platform's nav.
+
+**Why ask rather than infer.** D-038 routed by role, which is why Adam —
+a professor account — landed on the desktop platform when he was trying
+to use the student app on his phone. Role cannot answer this: the same
+person wants the app on a phone and the platform on a laptop. Asking is
+the only thing that gets it right, and asking once per device is cheap.
+
+**Per device, in localStorage, not on the user record.** The preference
+genuinely differs by device, so a single server-side value would be
+wrong on one of them. It also needs no migration and no endpoint. The
+cost is that it does not follow you to a new browser, where you are
+asked again — which is the correct behaviour anyway.
+
+**Why the helpers live in `static/js/constants.js`.** That is not where
+functions usually go. They are there because it is the only file *both*
+shells load: `templates/base.html` for the platform,
+`templates/student/_base.html` for the app, and `signin-link.html`
+standalone. `auth.js` was the obvious home and is wrong — 18 templates
+load it, the student app is not one of them, so the settings switch
+would have thrown `ReferenceError`. Putting a copy in each would let the
+key drift. There is a test asserting all three shells load
+`constants.js` and that `auth.js` does not redefine the helpers.
+
+**Both sign-in paths now share one rule.** Password sign-in and the
+magic link each carried their own copy of the role check; the magic link
+now calls `homeForCurrentUser()` like the form does. Two copies of a
+routing rule is two rules.
+
+**Alternatives.** Route by role and let Adam type `/` (D-045's residual —
+works, but every professor who wants the app pays for it forever). Store
+the preference on the user record. Show the chooser on every sign-in.
+Infer from screen width, which guesses at intent from a proxy for it.
+
+**Still open.** Nothing here changes what a *student* sees, and nothing
+grants access: a student who sets `analytiq.surface` to `portal` by hand
+still gets whatever `/professor` serves them, which is the platform's own
+authorisation problem and unchanged by this.

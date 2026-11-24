@@ -1130,3 +1130,46 @@ its `start_url`, since moving it would offer a duplicate install rather
 than an update.
 
 **Tests: 1678 passed, 12 skipped, 0 failed.**
+
+---
+
+## 2026-11-24 — Letting the person pick
+
+D-045 gave each product an address. This closes the question it left
+open: which one a signed-in account goes to. Adam asked to be able to
+choose, which is the right answer — role cannot tell you whether a
+professor on a phone wants to mark coursework or study from their own
+notes.
+
+A dual-access account now gets `/choose` once per device; a student is
+never asked. Switching back is a card in student settings and a **Study**
+link in the platform nav, and both record the choice rather than just
+navigating.
+
+**The interesting problem was where to put four small functions.**
+`auth.js` is the obvious home and is wrong: 18 templates load it, and the
+student app is not among them, so the settings switch would have thrown
+`ReferenceError` the first time anyone pressed it. Duplicating the
+localStorage key into the student app would have let the two drift.
+
+`static/js/constants.js` turned out to be the only file both shells
+load — `base.html`, `student/_base.html`, and `signin-link.html`
+standalone. Functions in a file called constants is a small wart; a key
+defined twice is a bigger one. Tested directly: six tests fail if the
+helpers move back out, and one asserts `auth.js` does not redefine them.
+
+**A test that failed on its own documentation.** The CSP check asserted
+`"onclick" not in body`. The page has no inline handler — but it has a
+comment *explaining* that it has no inline handler, and `base.html` has
+two more in JavaScript comments. Now matches an actual attribute.
+
+Also folded in: the magic-link sign-in had its own copy of the role check
+and now calls `homeForCurrentUser()` like the password form. Two copies
+of a routing rule is two rules.
+
+**Tests.** `tests/unit/test_surface_choice.py`, 26 of them. Checked
+against two deliberate regressions: moving the helpers out of
+`constants.js` fails six, and making the settings switch navigate without
+recording fails the one that names it.
+
+**Tests: 1704 passed, 12 skipped, 0 failed.**

@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+
+{% block title %}Where to?{% endblock %}
+
+{% block extra_head %}
+<style>
+  /* Scoped to this page. Deliberately plain: it is a fork in the road,
+     not a destination, and anything a person has to read twice here is a
+     page they will resent on every sign-in until they pick. */
+  .choose-wrap {
+    max-width: 44rem;
+    margin: 0 auto;
+    padding: 3rem 1rem 4rem;
+  }
+  .choose-head { text-align: center; margin-bottom: 2rem; }
+  .choose-head h1 { font-size: 1.6rem; margin: 0 0 0.4rem; }
+  .choose-head p { color: #64748B; margin: 0; }
+
+  .choose-grid {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: 1fr;
+  }
+  @media (min-width: 40rem) {
+    .choose-grid { grid-template-columns: 1fr 1fr; }
+  }
+
+  .choose-card {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 1.5rem;
+    border: 1px solid #E2E8F0;
+    border-radius: 0.75rem;
+    background: #FFFFFF;
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .choose-card:hover,
+  .choose-card:focus-visible {
+    border-color: #2563EB;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    outline: none;
+  }
+  .choose-card h2 { font-size: 1.1rem; margin: 0 0 0.35rem; }
+  .choose-card p { margin: 0; color: #64748B; font-size: 0.925rem; line-height: 1.45; }
+
+  .choose-note {
+    margin-top: 1.75rem;
+    text-align: center;
+    color: #64748B;
+    font-size: 0.875rem;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="choose-wrap">
+  <div class="choose-head">
+    <h1>Where would you like to go?</h1>
+    <p>Your account can use both.</p>
+  </div>
+
+  <div class="choose-grid">
+    <!-- No inline onclick: the enforced CSP has no 'unsafe-inline', so these
+         are wired in choose.js. -->
+    <button type="button" class="choose-card" data-surface="app">
+      <h2>Study</h2>
+      <p>
+        Photograph your slides and notes, then review flashcards, practise
+        and get worked solutions.
+      </p>
+    </button>
+
+    <button type="button" class="choose-card" data-surface="portal">
+      <h2>Teach</h2>
+      <p>
+        Your courses, generated coursework and student marking on the
+        professor platform.
+      </p>
+    </button>
+  </div>
+
+  <p class="choose-note">
+    We'll remember this on this device. You can switch any time.
+  </p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<!-- The surface helpers live in constants.js, which base.html already
+     loads, so this page needs nothing from auth.js. -->
+<script src="/static/js/choose.js?v=1"></script>
+{% endblock %}

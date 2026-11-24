@@ -200,22 +200,14 @@ const authManager = new AuthManager();
  * Until Phase 5 everyone went to /home regardless of role, so a student
  * signing up for a phone app arrived at a desktop page built for marking
  * other people's work, and reached the thing they came for only by finding
- * a card in a navigation grid (D-027). The professor platform is unchanged
- * and still at /home for the accounts it is for.
+ * a card in a navigation grid (D-027).
  *
  * Reads the role from the stored user rather than taking an argument, so
  * every call site cannot disagree about it.
  */
 function homeForCurrentUser() {
-  try {
-    var stored = JSON.parse(localStorage.getItem('currentUser') || '{}');
-    return stored.role === 'student' ? '/' : '/professor';
-  } catch (e) {
-    // A corrupt localStorage entry should not strand someone on a blank
-    // page; the professor home is the safe default because it is what
-    // every account used to get.
-    return '/professor';
-  }
+  if (isStudentOnly()) return '/';
+  return homeForSurface(storedSurface()) || '/choose';
 }
 
 async function handleSignIn(event) {
