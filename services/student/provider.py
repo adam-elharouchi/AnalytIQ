@@ -40,8 +40,13 @@ logger = logging.getLogger(__name__)
 
 EXTRACT_PROMPT_VERSION = "extract_page.v1"
 EXTRACT_PDF_PROMPT_VERSION = "extract_pdf.v1"
-GENERATE_PROMPT_VERSION = "generate_items.v1"
+# v2 asks for `rubric_points` (a list) instead of v1's `rubric` (a string),
+# so each marking point can be scored separately in Phase 4c. v1 stays on
+# disk: every exercise already generated was produced by it, and
+# student_ai_logs.prompt_version points at it.
+GENERATE_PROMPT_VERSION = "generate_items.v2"
 SOLVE_PROMPT_VERSION = "solve_problem.v1"
+GRADE_PROMPT_VERSION = "grade_short.v1"
 
 #: Last-resort timeout if configuration is missing or nonsensical. A request
 #: with no timeout never returns, which is worse than one that fails.
@@ -511,6 +516,65 @@ def normalise_solve(parsed):
     }
 
 
-def grade_answer(*_args, **_kwargs):  # pragma: no cover - Phase 4c
-    """Score a free-text answer against a rubric. Built in Phase 4c (D-011)."""
-    raise NotImplementedError("grade_answer lands in Phase 4c")
+def grade_answer(prompt_text, points, answer):
+    """Ask for per-point claims about one short answer. Returns (claims, meta).
+
+    Returns only what the model *claims*. It is given no way to state a score,
+    and services/student/rubric.py checks each claimed quote against the
+    student's own answer before anything counts — see the contract in that
+    module. This function's job is a well-shaped response, not a fair one.
+
+    `points` is the rubric as a list of strings; they are numbered here so the
+    model's `point_index` means something unambiguous on the way back.
+    """
+    numbered = "\n".join(f"{i}. {point}" for i, point in enumerate(points))
+    text = (
+        _load_prompt(GRADE_PROMPT_VERSION)
+        + "\n\n## The marking points\n\n"
+        + numbered
+        + "\n\n## The student's answer\n\n"
+        + str(answer or "")
+        + "\n\n## The question they were answering\n\n"
+        + str(prompt_text or "")
+        + "\n"
+    )
+
+    def _must_be_claims(result):
+        claims = (result or {}).get("claims")
+        if not isinstance(claims, list):
+            raise ProviderBadResponse("grading response had no claims list")
+        if not claims:
+            raise ProviderBadResponse("grading returned no claims at all")
+
+    parsed, meta = call_with_fallback(text, validate=_must_be_claims)
+    meta["prompt_version"] = GRADE_PROMPT_VERSION
+    return normalise_claims(parsed, len(points)), meta
+
+
+def normalise_claims(parsed, point_count):
+    """Coerce a grading response into the shape rubric.apply_claims expects.
+
+    Drops anything the model should not be sending: a `score`, a `grade`, a
+    `correct`. Those are computed from verified evidence and there is no path
+    by which a model-supplied one could be used, so they are removed at the
+    boundary rather than ignored later.
+    """
+    out = []
+    for raw in (parsed or {}).get("claims") or []:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            index = int(raw.get("point_index"))
+        except (TypeError, ValueError):
+            continue
+        if not 0 <= index < point_count:
+            continue
+        out.append(
+            {
+                "point_index": index,
+                "met": bool(raw.get("met")),
+                "evidence": str(raw.get("evidence") or "").strip(),
+                "note": str(raw.get("note") or "").strip() or None,
+            }
+        )
+    return out

@@ -156,6 +156,48 @@ def grade_numeric(answer, correct_answer, tolerance=None):
     }
 
 
+def grade_short(exercise, answer):
+    """Mark one short answer against its rubric. Returns the grading result.
+
+    The split of responsibility is the point:
+
+        provider.grade_answer   asks the model for per-point claims
+        rubric.apply_claims     checks each claimed quote against the
+                                student's own answer and computes the score
+
+    Nothing here can produce a mark the second step did not verify. A model
+    that returns a `score` has it dropped at the provider boundary; a model
+    that claims a point it cannot quote earns nothing for it.
+
+    Raises provider.ProviderUnavailable when every model failed. The caller
+    leaves the attempt saved and unmarked rather than scoring it zero — an
+    outage is not a wrong answer.
+    """
+    from services.student import provider, rubric
+
+    decided = rubric.score_without_ai(answer)
+    if decided is not None:
+        return decided
+
+    points = rubric.parse_points(exercise.get("rubric_points"), exercise.get("rubric"))
+    reason = rubric.ungraded_reason(points)
+    if reason:
+        return {
+            "score": None,
+            "correct": None,
+            "graded_by": None,
+            "feedback": reason,
+            "criteria": [],
+            "ungrounded_claims": 0,
+            "pending": True,
+        }
+
+    claims, meta = provider.grade_answer(exercise.get("prompt"), points, answer)
+    result = rubric.apply_claims(points, answer, claims)
+    result["meta"] = meta
+    return result
+
+
 def grade(exercise, answer):
     """Grade one attempt. Returns score, correct, graded_by and feedback.
 
@@ -169,14 +211,26 @@ def grade(exercise, answer):
     if kind == "numeric":
         return grade_numeric(answer, exercise.get("correct_answer"), exercise.get("tolerance"))
     if kind == "short":
-        # Phase 4c (D-011). Recorded unscored rather than guessed at, so the
-        # attempt is not lost and can be graded once the rubric grader exists.
+        # Phase 4c. Deterministic first, as D-011 set out: an empty answer is
+        # decided here for free. Anything else needs the model's per-point
+        # claims, which only grade_short() can fetch — so this returns the
+        # pending shape and the caller does the marking. Keeping the AI call
+        # out of this function keeps grading.py importable and testable
+        # without a provider, which is how the MCQ and numeric paths got to
+        # be trustworthy.
+        from services.student import rubric
+
+        decided = rubric.score_without_ai(answer)
+        if decided is not None:
+            return decided
+
         return {
             "score": None,
             "correct": None,
             "graded_by": None,
-            "feedback": "Saved. Short answers are marked once that is switched on.",
+            "feedback": "Saved. Marking this one…",
             "pending": True,
+            "needs_rubric": True,
         }
 
     logger.error("Cannot grade exercise of unknown type %r", kind)

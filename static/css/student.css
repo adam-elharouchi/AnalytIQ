@@ -119,6 +119,11 @@
   font-size: var(--font-size-base);
   font-weight: 600;
   cursor: pointer;
+  /* .stu-btn is used on <a> as well as <button> — "Back home" on the review
+     and practice screens, and the actions on the Decks screen. Without this
+     those inherit the global underline and read as links wearing a button,
+     which is how they shipped in Phase 4. */
+  text-decoration: none;
   transition: background var(--transition-fast), opacity var(--transition-fast);
 }
 
@@ -402,5 +407,65 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------------------
+   Short-answer marking (Phase 4c)
+
+   One row per marking point. The visual job is to make three states legible
+   at a glance and, in particular, to keep "not covered" distinct from "we
+   could not find where you said this" — those are different claims, and only
+   one of them is something the marker actually knows.
+   --------------------------------------------------------------------------- */
+
+.stu-crits {
+  list-style: none;
+  margin: var(--spacing-sm) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--spacing-xs);
+}
+
+.stu-crit {
+  display: grid;
+  grid-template-columns: 1.4rem 1fr;
+  gap: 0.5rem;
+  align-items: start;
+  min-width: 0;            /* see the Phase 4b note: grid items do not shrink */
+  padding: var(--spacing-xs) 0;
+}
+
+.stu-crit__mark {
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.stu-crit--met .stu-crit__mark { color: var(--color-success-text); }
+
+.stu-crit__point {
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.stu-crit--met .stu-crit__point { color: var(--text-primary); }
+
+/* The student's own words, quoted back as the reason the point was earned.
+   Italic rather than monospace: this is prose they wrote, not code. */
+.stu-crit__evidence {
+  margin-top: 0.2rem;
+  font-size: var(--font-size-sm);
+  font-style: italic;
+  color: var(--color-success-text);
+  overflow-wrap: anywhere;
+}
+
+.stu-crit__note {
+  margin-top: 0.2rem;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
   overflow-wrap: anywhere;
 }

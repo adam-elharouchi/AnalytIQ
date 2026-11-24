@@ -51,6 +51,24 @@ logger = logging.getLogger(__name__)
 # this role, so a mismatch would mean queries run privileged.
 STUDENT_DB_ROLE = "student_api"
 
+#: Every value `student_sources.status` may take, as the application writes
+#: them. This exists because Phase 4b shipped a status the database's CHECK
+#: constraint did not allow ('solving'), which made solve mode fail with a
+#: 500 against a real database while every mocked route test passed.
+#:
+#: Two things keep it honest: `_set_source_status` rejects anything not in
+#: here at the call site, and an integration test asserts the live constraint
+#: accepts exactly these. Adding a status means adding it here *and* writing
+#: a migration — the test fails until both are done.
+SOURCE_STATUSES = (
+    "uploaded",
+    "extracting",
+    "generating",
+    "solving",
+    "ready",
+    "failed",
+)
+
 # The role is interpolated into SQL because PostgreSQL will not take an
 # identifier as a bind parameter. It is a module constant, never user input,
 # and this guard makes that structural rather than a matter of trust.

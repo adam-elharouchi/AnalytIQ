@@ -122,3 +122,76 @@ def record_pages(cur, user_id, pages):
                    updated_at    = CURRENT_TIMESTAMP""",
         (user_id, pages),
     )
+
+
+# ---------------------------------------------------------------------------
+# Short-answer marking (Phase 4c, D-034)
+# ---------------------------------------------------------------------------
+#
+# This is the first student feature whose cost is per *interaction* rather
+# than per page, so it gets its own counter and its own cap. Sharing the page
+# allowance would make two unrelated activities compete: a student who marks
+# ten answers could then not scan their lecture, for no reason they could
+# work out.
+
+
+def answers_graded_today(cur, user_id):
+    """Short answers this student has already had marked today."""
+    cur.execute(
+        "SELECT COALESCE(answers_graded, 0) FROM student_usage_daily "
+        "WHERE user_id = %s AND date = CURRENT_DATE",
+        (user_id,),
+    )
+    row = cur.fetchone()
+    return int(row[0]) if row else 0
+
+
+def check_grading_allowance(cur, user_id, answers_requested=1):
+    """Raise UsageLimitExceeded unless this marking fits inside the daily cap.
+
+    Fails closed for the same reason check_allowance does: an unreadable
+    counter is exactly when a runaway would go unnoticed. The difference is
+    what happens next — a refused marking leaves the attempt *saved and
+    unmarked*, which is a state the product already supports, so nothing the
+    student wrote is lost.
+    """
+    if answers_requested <= 0:
+        return
+
+    limit = config.STUDENT_DAILY_GRADING_LIMIT
+
+    try:
+        used = answers_graded_today(cur, user_id)
+    except Exception as exc:
+        logger.error("Could not read the grading counter; refusing to mark", exc_info=True)
+        raise UsageLimitExceeded(
+            "Could not check your daily marking limit. Your answer is saved; "
+            "try marking it again shortly.",
+            scope="grading",
+            limit=limit,
+            used=-1,
+        ) from exc
+
+    if used + answers_requested > limit:
+        raise UsageLimitExceeded(
+            f"That would be {used + answers_requested} answers marked today, over your "
+            f"daily limit of {limit}. Your answer is saved and can be marked after "
+            f"midnight UTC.",
+            scope="grading",
+            limit=limit,
+            used=used,
+        )
+
+
+def record_grading(cur, user_id, answers=1):
+    """Add to today's marking counter, once the work has actually happened."""
+    if answers <= 0:
+        return
+    cur.execute(
+        """INSERT INTO student_usage_daily (user_id, date, answers_graded)
+           VALUES (%s, CURRENT_DATE, %s)
+           ON CONFLICT (user_id, date) DO UPDATE
+               SET answers_graded = student_usage_daily.answers_graded + EXCLUDED.answers_graded,
+                   updated_at     = CURRENT_TIMESTAMP""",
+        (user_id, answers),
+    )

@@ -623,3 +623,146 @@ and CI is 14, so CI remains the authority on the migration.
 **Not in this phase.** Short-answer rubric grading (D-011), an interactive
 "try it yourself", and checking a student's own handwritten working. Those are
 Phase 4c.
+
+---
+
+# 2026-11-24 — Phase 4c: short-answer grading
+
+The D-011 commitment. MCQ and numeric have been graded in code since Phase 4;
+short answers saved with *"Saved. Short answers are marked once that is
+switched on."* — a string students could read on the live site.
+
+| File | What it is |
+|---|---|
+| `migrations/021_student_rubric_grading.sql` | `rubric_points`, `criteria`, `graded_at`, `answers_graded`, a partial index |
+| `services/student/rubric.py` | the grounding check and the score, no AI in it |
+| `prompts/grade_short.v1.md` | the prompt, whose main job is "quote the student, not the rubric" |
+| `prompts/generate_items.v2.md` | emits `rubric_points`; v1 stays for everything already generated |
+| `services/student/provider.py` | `grade_answer`, `normalise_claims` — the last explicit stub is gone |
+| `services/student/grading.py`, `validate.py` | the `short` path, both rubric shapes accepted |
+| `services/student/usage.py`, `config.py` | the separate daily marking cap |
+| `blueprints/student.py` | marking on submit, `POST /attempts/<id>/mark`, `GET /attempts/unmarked` |
+| `static/js/student-practice.js`, `templates/`, `static/css/student.css` | per-point feedback |
+
+**The contract.** The marker is asked *which words of the student's answer meet
+this point*, never for a score. `rubric.py` verifies each quote against the
+answer with `validate.normalise` — the same function Phase 3 uses — and counts
+the verified ones. A point claimed without quotable evidence does not count
+(D-033). Marking has its own daily cap, and hitting it leaves the answer saved
+and unmarked rather than scored zero (D-034).
+
+**Tests: 1542 passed, 12 skipped, 0 failed** (1473 before this phase). 69 new.
+`black` clean under the CI-pinned 23.12.1, `bandit --severity-level medium`
+zero, zero bandit findings at any severity in `services/student/`.
+
+**Verified rather than assumed.** The grounding check was deliberately
+sabotaged — `grounded = claimed`, trusting the model — and the suite went from
+31 passed to **4 failed**, including the sycophancy test. The file's claim that
+it would catch a removed check is therefore true rather than hopeful.
+
+**What broke, and how it was caught.**
+
+1. *A 2-of-3 answer was marked in red.* Found by screenshotting. `correct` is
+   False for anything short of full marks, and the pill picked its colour from
+   `correct` alone — so an answer that earned two thirds got the same red as a
+   wrong multiple choice. It now colours by score: green at full, amber for
+   partial, red at zero. The tests were green throughout; they assert the
+   score, and the score was right.
+2. *The answer box was one line.* A `<input type="text">` for a question
+   asking for "a sentence or two" — tolerable while short answers went
+   unmarked, wrong once each sentence is marked point by point, because the
+   student could not read back what they had written. Now a textarea.
+3. *The verdict pill held a whole sentence.* "2 of 3 points covered. Missing:
+   Concludes the project is accepted when NPV is positive" wrapped across
+   three lines inside a pill built for short labels. The criteria list below
+   already names the missing point more readably, so the pill is now just
+   "2 of 3 points".
+4. *Four Phase 4 tests broke, and one of them should have.* Three were
+   mechanical — the attempt query gained two columns, so the mock rows needed
+   two more. The fourth, `test_a_short_answer_is_saved_unscored`, asserted the
+   behaviour this phase deliberately replaces. It was rewritten rather than
+   deleted: what it was really protecting is that a student's words are never
+   lost, which still holds and is still pinned.
+
+**A limit worth naming.** The grounding check biases towards under-marking: a
+point the student genuinely made, in words the marker paraphrases rather than
+copies, scores as missed. `ungrounded_claims` is recorded on every attempt so
+that this is a number we can watch rather than a quiet drop in marks. The UI
+distinguishes it too — "we could not find where you said this" is a different
+sentence from "you missed this", and only one of them is something we know.
+
+**Not in this phase.** Checking a student's own handwritten working — a photo
+of their working, aligned against a solution, with the step where they went
+wrong identified. That was listed as Phase 4c when Phase 4b was scoped; on
+reflection it is its own phase, not a sibling of short-answer marking, and
+saying so beat folding it in quietly.
+
+---
+
+# 2026-11-24 — Gap audit, and the three things it turned up
+
+Adam asked for a read of the whole repository before moving on. The findings
+are in `docs/GAPS.md` (16 entries, four severities). This entry is what was
+*fixed* in the same pass.
+
+**G-0 — solve mode could not work against a real database.** The worst of
+them, and not on the list until the fix work surfaced it. Phase 4b's
+`start_solve` writes `status = 'solving'`; migration 016's CHECK constraint
+never allowed that value. Against Postgres the UPDATE raises
+`check_violation`, the transaction aborts, and the endpoint 500s. The whole of
+Phase 4b was non-functional in production and CI was green.
+
+The reason nothing caught it is the part worth keeping: **every route test
+mocks the cursor, and a MagicMock accepts any SQL at all.** 1,542 tests said
+nothing about whether the statement was valid. Fixed by migration 022, plus
+`SOURCE_STATUSES` as one declared list the application writes from, enforced
+at the call site, and an integration test that compares it against the live
+constraint in both directions (D-036). Reverting the constraint to its 016
+form fails 3 of those 9 tests, so the guard is real.
+
+**G-1 — the Decks tab served the professor platform.** `/student/sources` has
+been in the tab bar of every student screen since Phase 2 with no template
+behind it, so the generic frontend route fell through to `index.html`. A
+quarter of the navigation, everywhere, left the mobile app — with a 200 and
+nothing in any log.
+
+Built `templates/student/sources.html` and `static/js/student-sources.js`:
+every scan with its status in words, what came out of it, and a destination
+that depends on where the scan actually is. That last part fixed a second
+thing — the home screen sent every source to `/student/deck` regardless of
+status, so a scan still being read opened an empty deck. Both screens now
+route a scan in flight to the progress screen and a problem to its solution.
+
+`GET /sources` gained card, exercise and solution counts, as correlated
+subqueries so a source with nothing generated still appears with a zero —
+which is the case a student most needs to see.
+
+`tests/unit/test_student_navigation.py` reads the tab bar out of `_base.html`
+and asserts every link returns the student shell, so a hand-written tab and a
+path-discovered template cannot drift apart again. Removing `sources.html`
+fails 2 of its 10 tests.
+
+**G-2 — nothing could reach the marking backfill.** Phase 4c built
+`POST /attempts/<id>/mark` and `GET /attempts/unmarked` so an answer left
+unmarked by the daily cap or a model outage is recoverable, then shipped with
+no caller. Now a "Waiting to be marked" section on the home screen, one
+button per answer — per answer rather than "mark all", for the same reason the
+endpoint is: one tap should not spend a day's allowance. A failure there never
+blocks the home screen.
+
+**Also fixed, found by screenshotting.** `.stu-btn` never reset
+`text-decoration`, so every `<a class="stu-btn">` rendered as underlined link
+text. Systemic since Phase 4: "Back home" on the review and practice screens
+has looked like that all along. One declaration fixed all four, verified by
+reading computed style on each screen.
+
+**Tests: 1563 passed, 12 skipped, 0 failed** (1542 before). flake8, black
+(pinned 23.12.1) and bandit all clean.
+
+**Still open from the audit**, in rough priority: the `solve_problem` Celery
+task is not routed to the student queue (G-3), `student_ai_logs` is a dead
+table (G-4), `POST /exercises/<id>/attempt` spends money with no rate limit
+(G-5), `RUN_MIGRATIONS_ON_BOOT` is still on alongside the deploy step (G-6),
+the student schema is absent from `DATABASE_SCHEMA.md` (G-7), and
+`workers/student_tasks.py` is the least-covered module in the stack at 59%
+(G-11).

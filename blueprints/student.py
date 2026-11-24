@@ -205,10 +205,24 @@ def create_source():
 @bp.route(f"{API}/sources", methods=["GET"])
 @require_auth
 def list_sources():
+    """Every scan, newest first — what the Decks screen is built from.
+
+    The counts are what make the list worth looking at: "12 pages" says
+    nothing about whether a scan produced anything, and a source that
+    extracted but generated nothing is the case a student most needs to see.
+    They are correlated subqueries rather than joins so that a source with no
+    cards still appears, with a zero, instead of dropping out of the list.
+    """
     with student_cursor(commit=False) as cur:
         cur.execute(
             """SELECT s.id, s.title, s.mode, s.kind, s.status, s.page_count,
-                      s.course_id, c.name, s.created_at
+                      s.course_id, c.name, s.created_at,
+                      (SELECT count(*) FROM student_cards k
+                        WHERE k.source_id = s.id AND k.status = 'active'),
+                      (SELECT count(*) FROM student_exercises e
+                        WHERE e.source_id = s.id AND e.status = 'active'),
+                      (SELECT count(*) FROM student_solutions sol
+                        WHERE sol.source_id = s.id)
                  FROM student_sources s
             LEFT JOIN student_courses c ON c.id = s.course_id
              ORDER BY s.created_at DESC
@@ -228,6 +242,9 @@ def list_sources():
                         "page_count": r[5],
                         "course": {"id": r[6], "name": r[7]} if r[6] else None,
                         "created_at": r[8].isoformat() if r[8] else None,
+                        "cards": int(r[9] or 0),
+                        "exercises": int(r[10] or 0),
+                        "solutions": int(r[11] or 0),
                     }
                     for r in rows
                 ]
@@ -1140,16 +1157,24 @@ def submit_attempt(exercise_id):
     """Grade one answer and record the attempt.
 
     Multiple choice and numeric are decided in code, with no model call
-    (spec §8.6). Short answers are stored unscored until Phase 4c.
+    (spec §8.6). A short answer is marked against its rubric, with every
+    earned point evidenced by a span of the student's own answer — see
+    services/student/rubric.py.
+
+    The AI call deliberately happens **between** two short transactions
+    rather than inside one. Holding a pooled connection open across a
+    multi-second network call is how a pool runs out under load, and this is
+    the first student endpoint that makes a model call inside a request.
     """
     data = request.get_json(silent=True) or {}
     answer = data.get("answer")
     if answer is None:
         return _bad("answer is required")
 
-    with student_cursor() as cur:
+    with student_cursor(commit=False) as cur:
         cur.execute(
-            """SELECT type, correct_answer, tolerance, options, rubric, explanation
+            """SELECT type, correct_answer, tolerance, options, rubric, explanation,
+                      prompt, rubric_points
                  FROM student_exercises
                 WHERE id = %s AND status <> 'deleted'""",
             (exercise_id,),
@@ -1158,44 +1183,215 @@ def submit_attempt(exercise_id):
         if row is None:
             return _bad("Exercise not found", 404)
 
-        exercise = {
-            "type": row[0],
-            "correct_answer": row[1],
-            "tolerance": row[2],
-            "options": row[3],
-            "rubric": row[4],
-        }
-        explanation = row[5]
-        result = grading.grade(exercise, answer)
+    exercise = {
+        "type": row[0],
+        "correct_answer": row[1],
+        "tolerance": row[2],
+        "options": row[3],
+        "rubric": row[4],
+        "prompt": row[6],
+        "rubric_points": row[7],
+    }
+    explanation = row[5]
 
+    result = grading.grade(exercise, answer)
+    limit_error = None
+
+    # A short answer that code could not decide needs the model. Everything
+    # above this point cost nothing.
+    if result.get("needs_rubric"):
+        try:
+            with student_cursor(commit=False) as cur:
+                usage.check_grading_allowance(cur, g.user_id, 1)
+            result = grading.grade_short(exercise, answer)
+        except usage.UsageLimitExceeded as exc:
+            # Saved and unmarked, which is a state the product already
+            # supports. Nothing the student wrote is lost.
+            limit_error = str(exc)
+            result = _unmarked(str(exc))
+        except Exception:
+            # An outage is not a wrong answer, so it must not score zero.
+            # exc_info=True carries the traceback, so the exception needs no name.
+            logger.error("Short-answer marking failed for %s", exercise_id, exc_info=True)
+            result = _unmarked("We could not mark this just now. Your answer is saved.")
+
+    attempt_id = _store_attempt(g.user_id, exercise_id, answer, result)
+
+    body = {
+        "attempt_id": attempt_id,
+        "exercise_id": exercise_id,
+        "score": result["score"],
+        "correct": result["correct"],
+        "graded_by": result["graded_by"],
+        "feedback": result["feedback"],
+        "criteria": result.get("criteria") or [],
+        "pending": bool(result.get("pending")),
+        # Revealed only now the answer is in.
+        "correct_answer": exercise["correct_answer"] if not result.get("pending") else None,
+        "explanation": explanation,
+    }
+    if limit_error:
+        body["limit_reached"] = True
+    return jsonify(body), 200
+
+
+def _unmarked(message):
+    """The shape for an attempt that is saved but could not be marked."""
+    return {
+        "score": None,
+        "correct": None,
+        "graded_by": None,
+        "feedback": message,
+        "criteria": [],
+        "ungrounded_claims": 0,
+        "pending": True,
+    }
+
+
+def _store_attempt(user_id, exercise_id, answer, result):
+    """Write the attempt, and count the marking only if marking happened."""
+    import json
+
+    criteria = result.get("criteria")
+    # graded_at is set by the database, not by the application clock, and only
+    # when marking actually happened. Postgres would accept the string 'now'
+    # as a timestamp literal, which is a cast obscure enough to be a trap for
+    # whoever reads this next.
+    graded_at = "CURRENT_TIMESTAMP" if not result.get("pending") else "NULL"
+    with student_cursor() as cur:
         cur.execute(
-            """INSERT INTO student_attempts
-                   (user_id, exercise_id, answer, score, feedback, graded_by)
-               VALUES (%s, %s, %s, %s, %s, %s)""",
+            f"""INSERT INTO student_attempts
+                   (user_id, exercise_id, answer, score, feedback, graded_by,
+                    criteria, graded_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, {graded_at})
+               RETURNING id""",  # nosec B608 - graded_at is one of two literals above
             (
-                g.user_id,
+                user_id,
                 exercise_id,
                 str(answer)[:10000],
                 result["score"],
                 result["feedback"],
                 result["graded_by"],
+                json.dumps(criteria) if criteria else None,
             ),
         )
+        attempt_id = cur.fetchone()[0]
+        # Only a real model call is counted. A deterministic zero and a
+        # refused marking both cost nothing and must not consume allowance.
+        if result.get("graded_by") == "ai":
+            usage.record_grading(cur, user_id, 1)
+    return attempt_id
 
-    return (
-        jsonify(
-            {
-                "exercise_id": exercise_id,
-                "score": result["score"],
-                "correct": result["correct"],
-                "graded_by": result["graded_by"],
-                "feedback": result["feedback"],
-                # Revealed only now the answer is in.
-                "correct_answer": exercise["correct_answer"] if not result.get("pending") else None,
-                "explanation": explanation,
-            }
-        ),
-        200,
+
+@bp.route(f"{API}/attempts/<attempt_id>/mark", methods=["POST"])
+@csrf_exempt
+@require_auth
+@rate_limit("60 per hour")
+def mark_attempt(attempt_id):
+    """Mark an attempt that was saved unmarked.
+
+    Every short answer submitted before Phase 4c is sitting in the table with
+    a null score, and so is every one submitted since whenever the daily cap
+    was reached or a model was down. Rather than a bulk backfill that would
+    spend a whole day's allowance in one sweep, marking is per attempt and
+    goes through the same cap as a fresh submission.
+    """
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            """SELECT a.answer, a.score, e.id, e.type, e.rubric, e.rubric_points,
+                      e.prompt, e.explanation
+                 FROM student_attempts a
+                 JOIN student_exercises e ON e.id = a.exercise_id
+                WHERE a.id = %s""",
+            (attempt_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return _bad("Attempt not found", 404)
+        if row[1] is not None:
+            return _bad("That attempt has already been marked", 409)
+        if (row[3] or "").lower() != "short":
+            return _bad("Only short answers are marked this way", 409)
+
+        try:
+            usage.check_grading_allowance(cur, g.user_id, 1)
+        except usage.UsageLimitExceeded as exc:
+            return jsonify({"error": str(exc), "scope": exc.scope, "limit": exc.limit}), 429
+
+    exercise = {
+        "type": row[3],
+        "rubric": row[4],
+        "rubric_points": row[5],
+        "prompt": row[6],
+    }
+
+    try:
+        result = grading.grade_short(exercise, row[0])
+    except Exception:
+        logger.error("Marking attempt %s failed", attempt_id, exc_info=True)
+        return _bad("We could not mark this just now. Your answer is still saved.", 503)
+
+    import json
+
+    with student_cursor() as cur:
+        cur.execute(
+            """UPDATE student_attempts
+                  SET score = %s, feedback = %s, graded_by = %s, criteria = %s,
+                      graded_at = CURRENT_TIMESTAMP
+                WHERE id = %s AND score IS NULL""",
+            (
+                result["score"],
+                result["feedback"],
+                result["graded_by"],
+                json.dumps(result.get("criteria") or []),
+                attempt_id,
+            ),
+        )
+        if cur.rowcount == 0:
+            # Marked by a concurrent request between the read and the write.
+            return _bad("That attempt has already been marked", 409)
+        if result.get("graded_by") == "ai":
+            usage.record_grading(cur, g.user_id, 1)
+
+    return jsonify(
+        {
+            "attempt_id": attempt_id,
+            "score": result["score"],
+            "correct": result["correct"],
+            "graded_by": result["graded_by"],
+            "feedback": result["feedback"],
+            "criteria": result.get("criteria") or [],
+            "explanation": row[7],
+        }
+    )
+
+
+@bp.route(f"{API}/attempts/unmarked", methods=["GET"])
+@require_auth
+def unmarked_attempts():
+    """Short answers still waiting to be marked, oldest first."""
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            """SELECT a.id, a.answer, a.created_at, e.prompt
+                 FROM student_attempts a
+                 JOIN student_exercises e ON e.id = a.exercise_id
+                WHERE a.score IS NULL AND e.type = 'short'
+                ORDER BY a.created_at
+                LIMIT 50"""
+        )
+        rows = cur.fetchall()
+    return jsonify(
+        {
+            "attempts": [
+                {
+                    "id": r[0],
+                    "answer": r[1],
+                    "created_at": r[2].isoformat() if r[2] else None,
+                    "prompt": r[3],
+                }
+                for r in rows
+            ]
+        }
     )
 
 

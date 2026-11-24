@@ -162,7 +162,7 @@ class TestSubmitAttempt:
         assert resp.status_code == 404
 
     def test_a_numeric_answer_is_graded_in_code_and_recorded(self, client, student_cursor, cursor):
-        cursor.fetchone.return_value = ("numeric", "42", 0.5, None, None, "Because.")
+        cursor.fetchone.return_value = ("numeric", "42", 0.5, None, None, "Because.", "Q?", None)
         body = client.post(
             "/api/v1/student/exercises/e-1/attempt", json={"answer": "42.2"}, headers=AUTH
         ).get_json()
@@ -170,7 +170,7 @@ class TestSubmitAttempt:
         assert "INSERT INTO student_attempts" in _statements(cursor)
 
     def test_an_answer_outside_tolerance_is_wrong(self, client, student_cursor, cursor):
-        cursor.fetchone.return_value = ("numeric", "42", 0.1, None, None, None)
+        cursor.fetchone.return_value = ("numeric", "42", 0.1, None, None, None, "Q?", None)
         body = client.post(
             "/api/v1/student/exercises/e-1/attempt", json={"answer": "50"}, headers=AUTH
         ).get_json()
@@ -179,18 +179,44 @@ class TestSubmitAttempt:
     def test_the_correct_answer_is_revealed_only_after_submitting(
         self, client, student_cursor, cursor
     ):
-        cursor.fetchone.return_value = ("mcq", "a", None, ["a", "b"], None, "Because.")
+        cursor.fetchone.return_value = ("mcq", "a", None, ["a", "b"], None, "Because.", "Q?", None)
         body = client.post(
             "/api/v1/student/exercises/e-1/attempt", json={"answer": "b"}, headers=AUTH
         ).get_json()
         assert body["correct_answer"] == "a" and body["explanation"] == "Because."
 
-    def test_a_short_answer_is_saved_unscored(self, client, student_cursor, cursor):
-        cursor.fetchone.return_value = ("short", None, None, None, "rubric text", None)
-        body = client.post(
-            "/api/v1/student/exercises/e-1/attempt", json={"answer": "My answer"}, headers=AUTH
-        ).get_json()
-        assert body["score"] is None and body["graded_by"] is None
+    def test_a_short_answer_is_marked_against_its_rubric(self, client, student_cursor, cursor):
+        """Phase 4c replaced "saved unscored" with a real mark.
+
+        This test asserted the old behaviour (score None, graded_by None)
+        until 2026-11-24. What it was really protecting is that a student's
+        words are never lost, and that still holds — see
+        tests/unit/test_student_grading_routes.py for the cases where marking
+        cannot happen and the attempt is saved unmarked instead. The marking
+        itself is covered in detail there and in test_student_rubric.py.
+        """
+        from unittest.mock import patch
+
+        cursor.fetchone.side_effect = [
+            ("short", None, None, None, "- Mentions discounting", None, "Explain NPV.",
+             ["Mentions discounting"]),
+            ("attempt-1",),
+        ]
+        with patch("blueprints.student.usage.check_grading_allowance"), patch(
+            "blueprints.student.usage.record_grading"
+        ), patch(
+            "services.student.provider.grade_answer",
+            return_value=([{"point_index": 0, "met": True, "evidence": "it discounts cash flows"}], {}),
+        ):
+            body = client.post(
+                "/api/v1/student/exercises/e-1/attempt",
+                json={"answer": "Well, it discounts cash flows to today."},
+                headers=AUTH,
+            ).get_json()
+
+        assert body["score"] == 1.0
+        assert body["graded_by"] == "ai"
+        assert "INSERT INTO student_attempts" in _statements(cursor)
 
 
 class TestHome:

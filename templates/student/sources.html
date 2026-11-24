@@ -1,0 +1,30 @@
+{% extends "student/_base.html" %}
+{% block title %}Decks{% endblock %}
+{% block heading %}Your scans{% endblock %}
+{% block tab_sources %}aria-current="page"{% endblock %}
+
+{% block content %}
+<div id="stu-error" class="stu-error" hidden></div>
+
+<div id="sources-loading" class="stu-meta">Loading…</div>
+
+<div id="sources-empty" class="stu-empty" hidden>
+  <div class="stu-card__title">Nothing scanned yet</div>
+  <p class="stu-meta" style="margin-top:0.5rem">
+    Photograph a few slides or notes and they become flashcards and practice
+    questions, traced back to the page they came from.
+  </p>
+  <a class="stu-btn stu-btn--primary" href="/student/scan" style="margin-top:1rem">
+    Scan your first pages
+  </a>
+</div>
+
+<div id="sources-list" class="stu-stack" hidden></div>
+
+<a id="sources-scan" class="stu-btn stu-btn--ghost stu-btn--block"
+   href="/student/scan" hidden style="margin-top:var(--spacing-md)">
+  Scan new pages
+</a>
+{% endblock %}
+
+{% block scripts %}<script src="/static/js/student-sources.js?v=1"></script>{% endblock %}

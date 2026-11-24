@@ -318,16 +318,86 @@ class TestSolveProposal:
         assert provider.normalise_solve({"problem": "   "})["problem"] is None
 
 
-class TestStubs:
-    def test_grade_answer_is_still_an_explicit_stub(self):
-        """Not silently returning empty: a missing phase should be loud.
+class TestGradeAnswer:
+    """provider.grade_answer fetches claims; it never fetches a score."""
 
-        generate_items was on this list until Phase 3 implemented it
-        (2026-11-24); grade_answer lands in Phase 4c per docs/DECISIONS.md
-        D-011.
+    def _call(self, payload, points=("Point one", "Point two")):
+        captured = {}
+
+        def call(prompt, media_bytes=None, media_type=None, model=None, timeout=None):
+            captured["prompt"] = prompt
+            return (payload, {"model": model, "provider": "gemini"}, 5)
+
+        with patch.object(provider, "_call_gemini", call):
+            claims, meta = provider.grade_answer("The question", list(points), "The answer")
+        return claims, meta, captured
+
+    def test_claims_come_back_normalised(self):
+        claims, meta, _ = self._call(
+            {
+                "claims": [
+                    {"point_index": 0, "met": True, "evidence": "  the answer  ", "note": ""},
+                    {"point_index": 1, "met": False, "evidence": "", "note": "Not mentioned."},
+                ]
+            }
+        )
+        assert claims[0]["evidence"] == "the answer"
+        assert claims[0]["note"] is None
+        assert claims[1]["note"] == "Not mentioned."
+        assert meta["prompt_version"] == provider.GRADE_PROMPT_VERSION
+
+    def test_a_model_supplied_score_is_dropped_at_the_boundary(self):
+        """There is no path by which a model's own score could be used.
+
+        It is removed here rather than ignored downstream, so no later code
+        has to remember that the field exists and is worthless.
         """
-        with pytest.raises(NotImplementedError):
-            provider.grade_answer()
+        claims, _meta, _ = self._call(
+            {"claims": [{"point_index": 0, "met": True, "evidence": "x", "score": 1.0,
+                         "grade": "A", "correct": True}]}
+        )
+        assert set(claims[0]) == {"point_index", "met", "evidence", "note"}
+
+    def test_the_points_are_numbered_in_the_prompt(self):
+        """point_index has to mean something unambiguous on the way back."""
+        _claims, _meta, captured = self._call(
+            {"claims": [{"point_index": 0, "met": False}]}, points=("Alpha", "Beta")
+        )
+        assert "0. Alpha" in captured["prompt"]
+        assert "1. Beta" in captured["prompt"]
+
+    def test_an_out_of_range_index_is_discarded(self):
+        claims, _meta, _ = self._call(
+            {"claims": [{"point_index": 7, "met": True, "evidence": "x"},
+                        {"point_index": 0, "met": True, "evidence": "y"}]}
+        )
+        assert [c["point_index"] for c in claims] == [0]
+
+    def test_no_claims_is_a_bad_response(self):
+        with pytest.raises(provider.ProviderUnavailable):
+            self._call({"claims": []})
+
+    def test_claims_of_the_wrong_type_is_a_bad_response(self):
+        with pytest.raises(provider.ProviderUnavailable):
+            self._call({"claims": "all good"})
+
+    def test_normalise_survives_junk(self):
+        assert provider.normalise_claims(None, 2) == []
+        assert provider.normalise_claims({"claims": ["x", 7, None]}, 2) == []
+
+
+class TestStubs:
+    def test_grade_answer_is_implemented(self):
+        """It was the last explicit stub in this module until Phase 4c."""
+        assert callable(provider.grade_answer)
+        with patch.object(provider, "_call_gemini") as call:
+            call.return_value = (
+                {"claims": [{"point_index": 0, "met": False}]},
+                {"model": "m", "provider": "gemini"},
+                5,
+            )
+            claims, _meta = provider.grade_answer("q", ["a point"], "an answer")
+        assert claims == [{"point_index": 0, "met": False, "evidence": "", "note": None}]
 
     def test_generate_items_is_implemented(self):
         """The Phase 3 counterpart: it must no longer be a stub."""

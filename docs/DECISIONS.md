@@ -700,3 +700,126 @@ screening to prove the second layer holds on its own.
 The practical cost: a step cannot assign variables, and no reachable function
 may have an underscore in its name. Both are stated in the prompt, and
 `test_finance.py` asserts the second so the constraint cannot drift.
+
+---
+
+## D-033 — A mark is grounded in the student's own words, and counted in code
+**Date:** 2026-11-24 · **Phase:** 4c · **Decided by:** Claude (pattern set in Phase 3)
+
+**Decided.** The marker is never asked for a score. It is asked, per rubric
+point: *is this met, and which words of the student's answer meet it?* Then
+`services/student/rubric.py` checks that those words really are in the answer
+and computes `score = (points met AND evidenced) / (points total)`. A point
+claimed without quotable evidence does not count.
+
+**Alternatives.** Ask the model for a score and store it. Ask for a score plus
+a justification. Grade client-side.
+
+**Why.** Three failure modes of "is this answer right?", all invisible in the
+output: **sycophancy** (a confident wrong answer reads as a right one),
+**ungroundedness** (marking against criteria the rubric never had), and
+**inconsistency** (the same answer scoring differently twice). Requiring a
+verifiable quote removes all three at once — a confident wrong answer has no
+words to quote, an invented criterion has no rubric point to attach to, and a
+count of verified spans is the same on every run.
+
+It is also the same contract as Phase 3 (source quotes) and Phase 4b (computed
+values), applied a third time, reusing `validate.normalise` unchanged. Three
+features now share one rule: *don't validate what the model claims, construct
+the trusted field yourself.*
+
+**The cost, stated.** This biases towards under-marking: a point the student
+genuinely made, in words the model paraphrases rather than copies, is scored
+as missed. For a study tool that is the right direction to err, and the
+student is shown which point was not found and why. `ungrounded_claims` is
+recorded on every attempt so a prompt that starts paraphrasing shows up as a
+number rather than as a quiet drop in marks.
+
+Detecting a pasted-back rubric was considered and left out: a student who
+answers in the rubric's own words may well have understood it, and a rule that
+cannot tell those apart would accuse some of them of cheating.
+
+---
+
+## D-034 — Short-answer marking gets its own daily cap, not a share of the pages
+**Date:** 2026-11-24 · **Phase:** 4c · **Decided by:** Adam
+
+**Decided.** `STUDENT_DAILY_GRADING_LIMIT` (default 40 answers/student/day),
+counted in `student_usage_daily.answers_graded`, separate from the page
+allowance. Only a real model call is counted: an empty answer decided in code,
+and a marking refused by the cap, both cost nothing and consume nothing.
+
+**Alternatives.** Count marking against the existing daily page limit. Mark on
+demand only, when the student taps "mark this".
+
+**Why.** Adam's call from the three options put to him. Marking is the first
+student feature whose cost is per *interaction* rather than per page. Sharing
+the page allowance would make two unrelated activities compete — a student who
+marks ten answers could then not scan their lecture, for no reason they could
+work out from the product.
+
+What happens at the cap is the part that matters: the attempt is **saved and
+unmarked**, which is a state the product already supports, and
+`POST /attempts/<id>/mark` marks it later. Nothing the student wrote is lost.
+The same path covers a model outage, because an outage is not a wrong answer
+and must not score zero.
+
+---
+
+## D-035 — generate_items v2 emits rubric_points; v1's prose rubric still works
+**Date:** 2026-11-24 · **Phase:** 4c · **Decided by:** Claude
+
+**Decided.** The generation prompt is bumped to v2, which returns
+`rubric_points` as an array of 2–4 checkable claims instead of v1's single
+`rubric` string. Both shapes are accepted by the validator and both are
+stored: the list in `rubric_points`, and a readable rendering in `rubric` so
+that column keeps meaning what it always did. Exercises generated before today
+are **not** migrated — `rubric.parse_points` splits their prose at read time.
+
+**Alternatives.** A data migration that splits every existing rubric. Keep v1
+and split at read time only.
+
+**Why.** A one-off migration would have to guess at the split for rows nobody
+has looked at, and guessing wrong would silently change what a student is
+marked against — a worse failure than a slightly messier read path, because it
+is invisible. Splitting at read time is reversible and inspectable.
+
+v1 stays on disk because `student_ai_logs.prompt_version` points at it for
+every item already generated, and deleting it would make that column a dead
+reference.
+
+Two to four points, not more: one point is a question that should have been
+multiple choice, and more than four gives the student a wall of red for an
+answer that was mostly right.
+
+---
+
+## D-036 — One declared list of source statuses, enforced at both ends
+**Date:** 2026-11-24 · **Phase:** 4c follow-up · **Decided by:** Claude
+
+**Decided.** `core.student_db.SOURCE_STATUSES` is the single list of values
+`student_sources.status` may take. `_set_source_status` refuses anything not
+in it, and an integration test reads the live CHECK constraint and asserts it
+matches the list exactly, in both directions.
+
+**Alternatives.** Add `'solving'` to the constraint and move on. Drop the
+CHECK constraint so this cannot happen again.
+
+**Why.** Phase 4b shipped `status = 'solving'` against a constraint that did
+not allow it, which made `POST /sources/<id>/solve` a 500 and solve mode
+non-functional in production. 1,542 tests passed, because route tests mock the
+cursor and a `MagicMock` accepts any SQL.
+
+Adding the value alone would fix this instance and leave the mechanism that
+produced it. Dropping the constraint would trade a loud failure for a silent
+one — a typo'd status would then be stored happily and break a query later.
+
+The pair is what matters: the application-side guard turns a `check_violation`
+several frames away into a clear error at the call site, and the test makes
+the database and the code disagree *in CI* rather than in front of a student.
+Demonstrated by reverting the constraint to its migration-016 form: 3 of the
+9 tests fail.
+
+The wider lesson is recorded here because it will recur: **a mocked cursor
+proves nothing about SQL.** Anything that depends on a constraint, a column
+existing, or a type needs a test against a real database.
