@@ -1,0 +1,57 @@
+/* Student analytics dashboard (Phase 6). Built on the existing tokens. */
+
+.an-h2 {
+  margin: 2rem 0 0.25rem;
+  font-size: var(--font-size-lg);
+}
+
+.an-note {
+  margin: 0 0 1rem;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  max-width: 60ch;
+}
+
+.an-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: var(--spacing-md);
+}
+
+.an-stat {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: var(--spacing-md);
+  min-width: 0;
+}
+
+.an-stat__label {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.an-stat__value {
+  margin-top: 0.3rem;
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* "No data yet" is a different fact from zero, and must not read as a
+   result. See _ratio() in services/student/analytics.py. */
+.an-stat__value--empty {
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+  font-weight: 400;
+}
+
+.an-stat__hint {
+  margin-top: 0.3rem;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.an-stat--good .an-stat__value { color: var(--color-success-text); }
+.an-stat--warn .an-stat__value { color: var(--color-warning-text); }

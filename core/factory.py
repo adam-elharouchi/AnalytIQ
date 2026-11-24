@@ -447,6 +447,7 @@ def register_blueprints(app) -> None:
     from blueprints.flywheel import bp as flywheel_bp
     from blueprints.portfolio import bp as portfolio_bp
     from blueprints.student import bp as student_bp
+    from blueprints.student_analytics import bp as student_analytics_bp
 
     for bp in (
         health_bp,
@@ -465,6 +466,7 @@ def register_blueprints(app) -> None:
         flywheel_bp,
         portfolio_bp,
         student_bp,
+        student_analytics_bp,
     ):
         app.register_blueprint(bp)
 

@@ -194,6 +194,15 @@ STUDENT_SOLVE_TIMEOUT_SECONDS = float(os.getenv("STUDENT_SOLVE_TIMEOUT_SECONDS",
 # who marks ten answers should still be able to scan their lecture (D-034).
 STUDENT_DAILY_GRADING_LIMIT = int(os.getenv("STUDENT_DAILY_GRADING_LIMIT", 40))
 
+# Token prices, per million tokens, for the cost figures in
+# services/student/analytics.py. Configuration rather than constants because
+# model prices change without warning and a stale constant would quietly make
+# every cost number wrong — including the one D-007 wants the daily page
+# limit set from. Unset means the dashboard reports "no price configured"
+# rather than inventing a figure.
+GEMINI_PRICE_PER_MTOK_IN = float(os.getenv("GEMINI_PRICE_PER_MTOK_IN", 0) or 0)
+GEMINI_PRICE_PER_MTOK_OUT = float(os.getenv("GEMINI_PRICE_PER_MTOK_OUT", 0) or 0)
+
 # Magic-link sign-in (spec §6, D-003). A link is single-use and short-lived:
 # it arrives in an inbox, which is a less private place than a password field,
 # so the window in which a forwarded or logged URL is worth anything is small.
