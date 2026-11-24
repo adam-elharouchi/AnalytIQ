@@ -830,3 +830,32 @@ not mention the student app (G-10), `docs/AUDIT.md` still reads as a Phase 0
 snapshot (G-8), and the two product questions for Adam: a student still lands
 on the professor platform after login (G-14), and courses and profile have
 APIs with no UI (G-15).
+
+**CI caught the fifth one, and this time it is guarded.** The queue-routing
+test did `import yaml` to read render.yaml. PyYAML is not declared in either
+requirements file — it is installed on this machine only because **bandit**
+depends on it, and CI installs bandit in a *different job* from the tests. So
+the import passed locally and aborted collection in CI: not one test failing,
+the whole suite refusing to run.
+
+Fixed by removing the dependency rather than adding one — the test needs one
+line out of render.yaml, which a regex gets without a YAML parser, and it
+still catches both historical queue bugs.
+
+The useful part is `tests/unit/test_declared_dependencies.py`. Five
+local-versus-CI discrepancies have now cost real time in this project —
+Python 3.13 vs 3.11, PostgreSQL 16 vs 14, `black` on PATH vs `python -m
+black`, a gate I did not run, and now an undeclared import. What they share
+is that the development machine is more generous than CI, so "it works here"
+proves nothing. This one is checkable in code: walk every import in the
+repository, resolve it to a distribution, and fail if nothing declares it.
+Reintroducing `import yaml` fails it by name and file.
+
+It carries its own guard too. A checker that quietly stopped finding anything
+would pass for ever while checking nothing, so a second test asserts that
+yaml is still importable here and still undeclared — the exact condition that
+broke the build.
+
+`jinja2` and `werkzeug` are allowed explicitly: application code imports both
+directly and Flask supplies them, which is a real undeclared dependency but a
+benign one. Listing them beats a silent exception.

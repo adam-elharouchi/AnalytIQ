@@ -20,7 +20,6 @@ against the routes the application declares.
 import re
 
 import pytest
-import yaml
 
 from workers.celery_app import celery_app
 
@@ -34,13 +33,29 @@ STUDENT_TASKS = (
 )
 
 
+#: render.yaml is read as text rather than parsed. PyYAML is not a declared
+#: dependency of this project — it is present locally only because bandit
+#: pulls it in, and CI installs bandit in a different job from the tests, so
+#: `import yaml` here passed locally and broke collection in CI. A regex over
+#: one line is a smaller price than a dependency added for a lint-style test.
+_CELERY_WORKER_COMMAND = re.compile(
+    r"^\s*startCommand:\s*(celery\s+.*?\bworker\b.*)$", re.MULTILINE
+)
+
+
+def _worker_command():
+    """The deployed Celery worker's start command, from render.yaml."""
+    with open("render.yaml", encoding="utf-8") as fh:
+        text = fh.read()
+    commands = _CELERY_WORKER_COMMAND.findall(text)
+    assert commands, "render.yaml declares no celery worker startCommand"
+    assert len(commands) == 1, f"expected one celery worker, found {len(commands)}"
+    return commands[0]
+
+
 def _worker_queues():
     """The queues the deployed worker actually listens on."""
-    with open("render.yaml", encoding="utf-8") as fh:
-        config = yaml.safe_load(fh)
-    workers = [s for s in config["services"] if s.get("type") == "worker"]
-    assert workers, "render.yaml declares no worker service"
-    command = workers[0]["startCommand"]
+    command = _worker_command()
     match = re.search(r"-Q\s+([a-z_,]+)", command)
     assert match, f"the worker has no -Q at all: {command}"
     return set(match.group(1).split(","))
