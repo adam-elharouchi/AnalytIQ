@@ -1043,3 +1043,40 @@ be built and signed on a Mac with an Apple Developer account. Recorded
 because the question will come back.
 
 **Tests: 1659 passed, 12 skipped, 0 failed.**
+
+---
+
+## 2026-11-24 — The install that was not an install
+
+Adam added the app to his iPhone home screen from `myanalytiq.com` and
+reported the URLs were confusing: `myanalytiq.com` vs `myanalytiq.com/home`.
+Both halves of that turned out to be real.
+
+**What was broken.** `templates/student/_base.html` was the only template in
+the repository linking `rel="manifest"`. `landing.html` — served at
+`myanalytiq.com` — had zero manifest references and no link into the student
+app at all; its only way in is `/login`. Adding that page to a home screen
+gave iOS no manifest, so no `start_url`, no standalone display, and an icon
+that reopened the marketing page in Safari.
+
+**What was fixed.** The manifest and the iOS home-screen tags now ship on
+`/` and `/login` as well as `/student/*`. The installed icon opens
+`/student/home` wherever it was added from. `/home` is deliberately left
+out — see D-044.
+
+**What was not fixed.** `homeForCurrentUser()` still routes any non-student
+account to `/home`, so signing in with Adam's own account on a phone lands
+on the professor platform rather than the app. That is D-038 working as
+decided, and changing it is a product call.
+
+**Tests.** Three added to `tests/unit/test_pwa_shell.py`: the public entry
+pages link the manifest (parametrized over `/` and `/login`), and the
+professor platform does not. Both of the first two fail with the fix
+reverted and pass with it; the third guards the exclusion.
+
+One local-vs-CI gap worth noting: `TestHealthReportsTheRealPool` needs a
+real database and lives in `tests/unit/`. CI supplies one via
+`TEST_DATABASE_URL`, so it is green there, but it fails on a fresh
+container until local Postgres has a usable role.
+
+**Tests: 1667 passed, 12 skipped, 0 failed.**

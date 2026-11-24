@@ -2,6 +2,31 @@
 
 {% block title %}Sign In{% endblock %}
 
+{% block extra_head %}
+  <!-- Installable app (spec §5.3). Sign-in is the other page a person can
+       be sitting on when they reach for Add to Home Screen, and iOS reads the
+       manifest from whatever page that happens on. The manifest's start_url is
+       /student/home, so the icon opens the student app rather than this form
+       (docs/DECISIONS.md D-038).
+
+       Declared here via extra_head rather than in base.html: every professor
+       page inherits base.html, and a professor who installs /home should not
+       get an icon that opens the student app.
+
+       apple-touch-icon and the apple-* meta tags are separate from the
+       manifest because iOS takes the home-screen icon and title from these,
+       not from the manifest's icons array.
+
+       No theme-color here on purpose: the manifest carries #111827 for the
+       installed app, while this page is light and a dark meta theme-color
+       would tint Safari's toolbar against it. -->
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="AnalytIQ" />
+  <meta name="mobile-web-app-capable" content="yes" />
+{% endblock %}
+
 {% block content %}
 <div class="login-container">
   <div class="login-card">

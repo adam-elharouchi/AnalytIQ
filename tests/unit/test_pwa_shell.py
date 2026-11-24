@@ -89,9 +89,9 @@ class TestServiceWorkerSafety:
         """cache.addAll is all-or-nothing: one 404 and nobody gets a worker."""
         # Checked as a call, not as a substring: the comment above the
         # loop explains why addAll is avoided and mentions it by name.
-        assert not re.search(r"\bcache(s)?\.addAll\s*\(", sw_source), (
-            "addAll is being called; one 404 would fail the whole install"
-        )
+        assert not re.search(
+            r"\bcache(s)?\.addAll\s*\(", sw_source
+        ), "addAll is being called; one 404 would fail the whole install"
         assert "cache.add(url).catch" in sw_source
 
 
@@ -126,7 +126,8 @@ class TestManifest:
     def test_both_required_sizes_exist_in_both_purposes(self, manifest, size):
         for purpose in ("any", "maskable"):
             matching = [
-                i for i in manifest["icons"]
+                i
+                for i in manifest["icons"]
                 if i["sizes"] == size and purpose in i.get("purpose", "any")
             ]
             assert matching, f"no {size} icon with purpose {purpose}"
@@ -148,6 +149,40 @@ class TestManifest:
         body = client.get("/student/home").get_data(as_text=True)
         assert 'rel="manifest"' in body
         assert "apple-touch-icon" in body
+
+    @pytest.mark.parametrize("path", ["/", "/login"])
+    def test_the_public_entry_pages_link_it(self, client, path):
+        """Reported from a real iPhone on 2026-11-24.
+
+        Adam added myanalytiq.com to his home screen and got a bookmark
+        back to the marketing page instead of the app. iOS reads the
+        manifest from the page you are standing on when you tap Add to
+        Home Screen, and until this fix only /student/* carried the link —
+        so the two pages a person is most likely to be on when they decide
+        to install, the landing page and sign-in, offered iOS nothing.
+
+        No manifest means no start_url and no display:standalone: Safari
+        falls back to a screenshot icon, the page title, and a tab with
+        browser chrome. The app looked like it did not install.
+        """
+        body = client.get(path).get_data(as_text=True)
+        assert 'rel="manifest"' in body, f"{path} offers iOS no manifest to install from"
+        assert "apple-touch-icon" in body, f"{path} has no home-screen icon"
+        assert "apple-mobile-web-app-title" in body, f"{path} has no home-screen name"
+
+    def test_the_professor_platform_does_not_link_it(self, client):
+        """The exclusion is deliberate, not an oversight.
+
+        start_url is /student/home. Putting the manifest in base.html would
+        be the obvious way to "finish the job" above, and it would mean a
+        professor who installs /home gets an icon that opens the student
+        app. Hence extra_head on /login rather than the shared base.
+        """
+        body = client.get("/home").get_data(as_text=True)
+        assert 'rel="manifest"' not in body, (
+            "the professor platform links the manifest, so installing /home "
+            "would open the student app"
+        )
 
     def test_shortcuts_point_at_real_pages(self, manifest, client):
         for shortcut in manifest.get("shortcuts", []):
@@ -172,9 +207,9 @@ class TestInstallOnIOS:
     def test_ios_is_detected_separately_from_the_install_prompt(self, sw_source):
         with open(os.path.join(REPO_ROOT, "static/js/student-pwa.js"), encoding="utf-8") as fh:
             pwa = fh.read()
-        assert "analytiqShouldExplainInstall" in pwa, (
-            "nothing distinguishes 'no prompt available' from 'cannot install'"
-        )
+        assert (
+            "analytiqShouldExplainInstall" in pwa
+        ), "nothing distinguishes 'no prompt available' from 'cannot install'"
         assert "iphone|ipad|ipod" in pwa.lower()
         # iPadOS 13+ reports a desktop Safari UA; touch points give it away.
         assert "maxTouchPoints" in pwa
@@ -193,9 +228,7 @@ class TestInstallOnIOS:
         assert "Add to Home Screen" in settings
 
     def test_the_settings_script_shows_one_path_or_the_other(self):
-        with open(
-            os.path.join(REPO_ROOT, "static/js/student-settings.js"), encoding="utf-8"
-        ) as fh:
+        with open(os.path.join(REPO_ROOT, "static/js/student-settings.js"), encoding="utf-8") as fh:
             js = fh.read()
         assert "analytiqShouldExplainInstall" in js
         assert "installIos" in js
