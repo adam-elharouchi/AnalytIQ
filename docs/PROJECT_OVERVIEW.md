@@ -143,7 +143,7 @@ AnalytIQ is not a walled garden; it is designed for enterprise university adopti
 ### Deployment & CI/CD Strategy
 *   **Hosting Context:** Entirely serverless/managed infrastructure.
 *   **Application Server:** **Render (Web Services)** running Gunicorn (a Python WSGI HTTP Server). Gunicorn manages multiple worker processes (gevent/sync) to handle concurrent web traffic.
-*   **Database Host:** **Supabase (Managed PostgreSQL)**. Provides replication and a SQL editor; scheduled backups are not enabled on the current plan. First-party backups are handled by `scripts/backup_db.sh` (added 2026-08-13; see `docs/RUNBOOK.md` §3).
+*   **Database Host:** **Supabase (Managed PostgreSQL)**. Provides replication and a SQL editor; scheduled backups are not enabled on the current plan. First-party backups were removed on 2026-11-24 — there is currently no backup of this database (see `docs/RUNBOOK.md` §3).
 *   **Cache/Queue Host:** **Render (Managed Redis)**. Handles session caching, rate-limit counters, and the Celery broker queue.
 *   **Continuous Integration (CI):** GitHub Actions. On every commit/PR:
     1. Lints the Python code (`flake8`/`black`).

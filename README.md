@@ -544,12 +544,12 @@ belongs in this repository — everything is read from the environment via `conf
 
 ## Operations
 
-**Database backups** — `scripts/backup_db.sh` takes encrypted, verified, off-provider backups on
-a schedule, after a production incident in which the Supabase dashboard showed no recoverable
-backup. The script distinguishes failure classes deliberately: a connection dropping mid-dump is
-retried (it can plausibly clear), while an absent Docker daemon fails fast on its own message
-rather than burning three identical retries. Failures email the owner.
-See [`docs/security/B27_BACKUP_SCHEDULE.md`](docs/security/B27_BACKUP_SCHEDULE.md).
+**Database backups** — none as of 2026-11-24. The first-party backup script and its launchd
+schedule were removed at the owner's request, and Supabase scheduled backups are not enabled on
+the current plan, so the recovery point objective is total loss. See `docs/RUNBOOK.md` §3.
+Previously: `scripts/backup_db.sh` took encrypted, verified, off-provider backups on a schedule,
+added after a production incident in which the Supabase dashboard showed no recoverable
+backup; recover it from git history if the mechanism is revived.
 
 **Migrations** — forward-only numbered SQL in `migrations/`, applied by `db_migrate.py`, tracked
 in `schema_migrations`. Never edit an applied migration; add a new one.
