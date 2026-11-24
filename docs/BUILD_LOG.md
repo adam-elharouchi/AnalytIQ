@@ -994,3 +994,52 @@ it is Render's unauthenticated probe and must not start listing internals.
 **A note on reading it today.** You have no users, so most of this will say
 "No data yet". That is deliberate — see D-043 — and it is the honest state
 rather than a wall of zeros.
+
+---
+
+# 2026-11-24 — Driving the app end to end, on a simulated iPhone
+
+Adam asked for the app to be run and played with rather than tested. So:
+a real signup, a real sign-in through the form, and the whole journey —
+scan, extract, generate, deck, review, rate, practice — against a real
+Postgres with migrations applied from empty. The only things faked were the
+two services this box has no credentials for: Supabase storage and Gemini.
+
+**18 of 20 steps passed.** Sign-in put a student on `/student/home` (D-038),
+all four tabs served the student shell, the scan uploaded and extracted, the
+deck came out with 2 cards and 3 exercises, the Decks tab listed it with
+counts, the review queue filled, the card revealed and rated, and practice
+showed a question. The card planted with a fabricated `source_quote` was
+rejected by the Phase 3 grounding check without being asked to.
+
+The two failures were the harness reading job status before the inline
+worker had finished, not product faults — the deck was correct a moment
+later.
+
+**Three real findings, all now fixed.**
+
+1. *The install card was invisible on every iPhone.* `beforeinstallprompt`
+   is a Chromium API; Safari has never implemented it. Treating "no prompt
+   fired" as "cannot install" meant the one platform that is most of the
+   audience for a student phone app got no install guidance at all. iOS now
+   gets Share → Add to Home Screen, and iPadOS 13+ is detected by touch
+   points because it reports a desktop Safari user agent.
+2. *`/api/health/detail` reported a connection pool of 25/2 when the real
+   one is 5/1.* Hardcoded since before this project. It is the number
+   somebody would look at while debugging "connection pool exhausted", and
+   it was five times too reassuring. Now read from config.
+3. *`DB_POOL_MAX` defaults to 5.* Not a leak — measured: twelve requests
+   against four endpoints left the connection count flat at 4. But the app's
+   pages fire requests in parallel (settings loads profile and courses at
+   once; home loads home and unmarked answers), and five is thin for a
+   cohort. One environment variable, worth raising before a pilot.
+
+**On Xcode.** Adam asked to add it so the app could be tried on an iPhone.
+There is nothing for it to open: no `.xcodeproj`, no Swift, no iOS target —
+this is a PWA, and the way onto a phone is Safari → Share → Add to Home
+Screen, which works today. An App Store listing would mean wrapping the
+existing web app with Capacitor, which can be scaffolded here but can only
+be built and signed on a Mac with an Apple Developer account. Recorded
+because the question will come back.
+
+**Tests: 1659 passed, 12 skipped, 0 failed.**

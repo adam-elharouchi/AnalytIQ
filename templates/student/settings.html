@@ -46,7 +46,22 @@
     review session keeps working without a signal.
   </p>
   <button id="set-install" class="stu-btn stu-btn--primary stu-btn--block"
-          style="margin-top:0.75rem">Install</button>
+          style="margin-top:0.75rem" hidden>Install</button>
+
+  <!-- iOS has no install prompt to trigger — Safari has never implemented
+       beforeinstallprompt. The install there is done by hand, so the only
+       useful thing we can offer is the instructions. -->
+  <ol id="set-install-ios" class="stu-steps" hidden style="margin-top:0.75rem">
+    <li class="stu-step">
+      <div class="stu-step__explain">Tap the Share button at the bottom of Safari.</div>
+    </li>
+    <li class="stu-step">
+      <div class="stu-step__explain">Scroll down and choose &ldquo;Add to Home Screen&rdquo;.</div>
+    </li>
+    <li class="stu-step">
+      <div class="stu-step__explain">Open AnalytIQ from your home screen from now on.</div>
+    </li>
+  </ol>
 </section>
 
 <section class="stu-card">

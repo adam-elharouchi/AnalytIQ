@@ -103,12 +103,24 @@
 
   function wireInstall() {
     function show() {
+      // Chromium: a real prompt we can fire from a button.
       if (window.analytiqCanInstall && window.analytiqCanInstall()) {
         el.installCard.hidden = false;
+        el.install.hidden = false;
+        el.installIos.hidden = true;
+        return;
+      }
+      // iOS: no prompt exists, so show how to do it by hand. Without this
+      // the card never appeared on an iPhone at all — which is most of the
+      // audience for a student phone app.
+      if (window.analytiqShouldExplainInstall && window.analytiqShouldExplainInstall()) {
+        el.installCard.hidden = false;
+        el.install.hidden = true;
+        el.installIos.hidden = false;
       }
     }
-    // The browser may fire beforeinstallprompt before or after this script
-    // runs, so listen and also check once.
+    // The prompt may fire before or after this script runs, so listen and
+    // also check once.
     window.addEventListener('analytiq:installable', show);
     show();
 
@@ -133,6 +145,7 @@
       courseAdd: document.getElementById('set-course-add'),
       installCard: document.getElementById('set-install-card'),
       install: document.getElementById('set-install'),
+      installIos: document.getElementById('set-install-ios'),
       reset: document.getElementById('set-reset'),
       signout: document.getElementById('set-signout')
     };

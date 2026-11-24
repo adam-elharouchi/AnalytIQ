@@ -152,3 +152,68 @@ class TestManifest:
     def test_shortcuts_point_at_real_pages(self, manifest, client):
         for shortcut in manifest.get("shortcuts", []):
             assert client.get(shortcut["url"]).status_code == 200, shortcut["url"]
+
+
+class TestInstallOnIOS:
+    """The install card was invisible on every iPhone until 2026-11-24.
+
+    `beforeinstallprompt` is a Chromium API. Safari has never implemented it
+    and does not intend to — on iOS the install is Share → Add to Home
+    Screen, done by hand. Treating "no prompt fired" as "cannot install"
+    meant the card never appeared on the platform that is most of the
+    audience for a student phone app.
+
+    There is no JavaScript test runner in this repository, so this checks
+    the source the way test_escape_html_attribute_safety.py does. Weaker
+    than running it, and still enough to catch the regression where someone
+    collapses the two paths back into one.
+    """
+
+    def test_ios_is_detected_separately_from_the_install_prompt(self, sw_source):
+        with open(os.path.join(REPO_ROOT, "static/js/student-pwa.js"), encoding="utf-8") as fh:
+            pwa = fh.read()
+        assert "analytiqShouldExplainInstall" in pwa, (
+            "nothing distinguishes 'no prompt available' from 'cannot install'"
+        )
+        assert "iphone|ipad|ipod" in pwa.lower()
+        # iPadOS 13+ reports a desktop Safari UA; touch points give it away.
+        assert "maxTouchPoints" in pwa
+
+    def test_an_already_installed_app_is_not_told_to_install(self):
+        with open(os.path.join(REPO_ROOT, "static/js/student-pwa.js"), encoding="utf-8") as fh:
+            pwa = fh.read()
+        assert "standalone" in pwa
+
+    def test_the_settings_screen_carries_the_ios_instructions(self):
+        with open(
+            os.path.join(REPO_ROOT, "templates/student/settings.html"), encoding="utf-8"
+        ) as fh:
+            settings = fh.read()
+        assert "set-install-ios" in settings
+        assert "Add to Home Screen" in settings
+
+    def test_the_settings_script_shows_one_path_or_the_other(self):
+        with open(
+            os.path.join(REPO_ROOT, "static/js/student-settings.js"), encoding="utf-8"
+        ) as fh:
+            js = fh.read()
+        assert "analytiqShouldExplainInstall" in js
+        assert "installIos" in js
+
+
+class TestHealthReportsTheRealPool:
+    def test_the_pool_figures_come_from_config_not_a_literal(self, client):
+        """They said 25/2 while the real pool was 5/1 until 2026-11-24.
+
+        That is the one number you would look at while debugging "connection
+        pool exhausted", and it was five times too reassuring.
+        """
+        import config
+
+        body = client.get(
+            "/api/health/detail",
+            headers={"X-Test-User-ID": "u1", "X-Test-User-Role": "superadmin"},
+        ).get_json()
+        pool = body["services"]["database"]["connection_pool"]
+        assert pool["max_connections"] == config.DB_POOL_MAX_CONNECTIONS
+        assert pool["min_connections"] == config.DB_POOL_MIN_CONNECTIONS

@@ -89,7 +89,41 @@
     window.dispatchEvent(new CustomEvent('analytiq:installable'));
   });
 
+  /** iOS, including iPadOS 13+ which reports itself as a Mac. */
+  function isIOS() {
+    var ua = navigator.userAgent || '';
+    if (/iphone|ipad|ipod/i.test(ua)) return true;
+    // iPadOS 13+ sends a desktop Safari UA; touch points give it away.
+    return /macintosh/i.test(ua) && navigator.maxTouchPoints > 1;
+  }
+
+  /** Already running from the home screen? */
+  function isStandalone() {
+    if (window.navigator.standalone === true) return true;  // iOS
+    try {
+      return window.matchMedia('(display-mode: standalone)').matches;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  window.analytiqIsIOS = isIOS;
+  window.analytiqIsStandalone = isStandalone;
+
+  /** Can we offer a one-tap install?
+   *
+   *  Only Chromium fires beforeinstallprompt. Safari has never implemented
+   *  it and does not intend to — on iOS the install is Share → Add to Home
+   *  Screen, done by hand. Treating "no prompt" as "cannot install" is what
+   *  made the install card invisible on every iPhone, which is most of the
+   *  audience for a student phone app.
+   */
   window.analytiqCanInstall = function () { return deferredPrompt !== null; };
+
+  /** Should we *tell* them how to install, even without a prompt? */
+  window.analytiqShouldExplainInstall = function () {
+    return isIOS() && !isStandalone();
+  };
 
   window.analytiqInstall = function () {
     if (!deferredPrompt) return Promise.resolve(false);

@@ -95,7 +95,14 @@ def _run_health_checks():
         close_conn_safely(conn)
         health_status["services"]["database"] = {
             "status": "healthy",
-            "connection_pool": {"max_connections": 25, "min_connections": 2},
+            # Read from config, not hardcoded. These said 25/2 until
+            # 2026-11-24 while the real pool was 5/1 — so the one number
+            # you would look at while debugging "connection pool exhausted"
+            # was fiction, and five times too reassuring.
+            "connection_pool": {
+                "max_connections": config.DB_POOL_MAX_CONNECTIONS,
+                "min_connections": config.DB_POOL_MIN_CONNECTIONS,
+            },
         }
         logger.info("Health check: database healthy")
     except Exception:
