@@ -35,7 +35,7 @@ from core import storage
 from core.auth import create_media_token, require_auth, verify_media_token
 from core.extensions import csrf_exempt, rate_limit
 from core.student_db import student_cursor
-from services.student import usage
+from services.student import grading, scheduling, usage
 
 logger = logging.getLogger(__name__)
 bp = Blueprint("student", __name__)
@@ -896,6 +896,379 @@ def delete_exercise(exercise_id):
         if cur.fetchone() is None:
             return _bad("Exercise not found", 404)
     return jsonify({"success": True}), 200
+
+
+# ---------------------------------------------------------------------------
+# Review and practice (Phase 4)
+# ---------------------------------------------------------------------------
+
+
+def _row_to_state(row):
+    """A student_card_state row as a scheduling.CardState."""
+    if row is None or row[0] is None:
+        return scheduling.CardState()
+    return scheduling.CardState(
+        due_at=row[0],
+        stability=row[1],
+        difficulty=row[2],
+        reps=row[3] or 0,
+        lapses=row[4] or 0,
+        state=row[5] or "new",
+        step=row[6],
+        last_reviewed_at=row[7],
+    )
+
+
+@bp.route(f"{API}/review/queue", methods=["GET"])
+@require_auth
+def review_queue():
+    """Cards due now, soonest first (spec §9).
+
+    A card with no schedule row yet has never been reviewed and is due
+    immediately — that is how a freshly generated deck enters the rotation
+    without a separate "activate" step.
+    """
+    try:
+        limit = min(int(request.args.get("limit", 50)), 200)
+    except (TypeError, ValueError):
+        limit = 50
+    course_id = request.args.get("course_id")
+
+    with student_cursor(commit=False) as cur:
+        params = [limit]
+        course_filter = ""
+        if course_id:
+            course_filter = "AND c.course_id = %s"
+            params = [course_id, limit]
+
+        cur.execute(
+            f"""SELECT c.id, c.type, c.front, c.back, c.source_quote, c.course_id,
+                       p.page_no, s.due_at, s.stability, s.difficulty, s.reps,
+                       s.lapses, s.state, s.step, s.last_reviewed_at
+                  FROM student_cards c
+             LEFT JOIN student_card_state s ON s.card_id = c.id
+             LEFT JOIN student_source_pages p ON p.id = c.source_page_id
+                 WHERE c.status = 'active'
+                   AND (s.due_at IS NULL OR s.due_at <= CURRENT_TIMESTAMP)
+                   {course_filter}
+              ORDER BY s.due_at NULLS FIRST, c.created_at
+                 LIMIT %s""",  # nosec B608 - course_filter is a fixed string
+            params,
+        )
+        rows = cur.fetchall()
+
+        cur.execute(
+            """SELECT count(*) FROM student_cards c
+          LEFT JOIN student_card_state s ON s.card_id = c.id
+              WHERE c.status = 'active'
+                AND (s.due_at IS NULL OR s.due_at <= CURRENT_TIMESTAMP)"""
+        )
+        due_total = int(cur.fetchone()[0])
+
+    cards = []
+    for r in rows:
+        state = _row_to_state(r[7:15])
+        cards.append(
+            {
+                "id": r[0],
+                "type": r[1],
+                "front": r[2],
+                "back": r[3],
+                "source_quote": r[4],
+                "course_id": r[5],
+                "page_no": r[6],
+                "reps": state.reps,
+                "state": state.state,
+                # Shown on the buttons so the student can see what they are choosing.
+                "intervals": scheduling.interval_minutes(state),
+            }
+        )
+    return jsonify({"cards": cards, "due_total": due_total}), 200
+
+
+@bp.route(f"{API}/cards/<card_id>/review", methods=["POST"])
+@csrf_exempt
+@require_auth
+def review_card(card_id):
+    """Record a rating and reschedule the card.
+
+    The schedule comes from a fixed algorithm, never a model (spec §5.1). The
+    review is also written to student_card_reviews, which is the history the
+    spec's §11 habit metric is computed from.
+    """
+    data = request.get_json(silent=True) or {}
+    try:
+        rating = int(data.get("rating"))
+    except (TypeError, ValueError):
+        return _bad("rating must be 1 (Again), 2 (Hard), 3 (Good) or 4 (Easy)")
+    if rating not in scheduling.RATINGS:
+        return _bad("rating must be 1 (Again), 2 (Hard), 3 (Good) or 4 (Easy)")
+
+    with student_cursor() as cur:
+        cur.execute(
+            "SELECT id FROM student_cards WHERE id = %s AND status <> 'deleted'", (card_id,)
+        )
+        if cur.fetchone() is None:
+            return _bad("Card not found", 404)
+
+        cur.execute(
+            """SELECT due_at, stability, difficulty, reps, lapses, state, step,
+                      last_reviewed_at
+                 FROM student_card_state WHERE card_id = %s""",
+            (card_id,),
+        )
+        before = _row_to_state(cur.fetchone())
+        after = scheduling.review(before, rating)
+
+        elapsed_days = None
+        if before.last_reviewed_at:
+            elapsed_days = (
+                after.last_reviewed_at - before.last_reviewed_at
+            ).total_seconds() / 86400
+        scheduled_days = (after.due_at - after.last_reviewed_at).total_seconds() / 86400
+
+        cur.execute(
+            """INSERT INTO student_card_state
+                   (user_id, card_id, due_at, stability, difficulty, reps, lapses,
+                    state, step, last_reviewed_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+          ON CONFLICT (card_id) DO UPDATE
+                  SET due_at           = EXCLUDED.due_at,
+                      stability        = EXCLUDED.stability,
+                      difficulty       = EXCLUDED.difficulty,
+                      reps             = EXCLUDED.reps,
+                      lapses           = EXCLUDED.lapses,
+                      state            = EXCLUDED.state,
+                      step             = EXCLUDED.step,
+                      last_reviewed_at = EXCLUDED.last_reviewed_at,
+                      updated_at       = CURRENT_TIMESTAMP""",
+            (
+                g.user_id,
+                card_id,
+                after.due_at,
+                after.stability,
+                after.difficulty,
+                after.reps,
+                after.lapses,
+                after.state,
+                after.step,
+                after.last_reviewed_at,
+            ),
+        )
+        cur.execute(
+            """INSERT INTO student_card_reviews
+                   (user_id, card_id, rating, reviewed_at, elapsed_days, scheduled_days)
+               VALUES (%s, %s, %s, %s, %s, %s)""",
+            (g.user_id, card_id, rating, after.last_reviewed_at, elapsed_days, scheduled_days),
+        )
+
+    return (
+        jsonify(
+            {
+                "card_id": card_id,
+                "rating": rating,
+                "due_at": after.due_at.isoformat(),
+                "state": after.state,
+                "reps": after.reps,
+                "lapses": after.lapses,
+            }
+        ),
+        200,
+    )
+
+
+@bp.route(f"{API}/practice", methods=["GET"])
+@require_auth
+def practice_queue():
+    """Exercises to practise, by source or course (spec §9)."""
+    source_id = request.args.get("source_id")
+    course_id = request.args.get("course_id")
+    try:
+        limit = min(int(request.args.get("limit", 20)), 100)
+    except (TypeError, ValueError):
+        limit = 20
+
+    clauses, params = ["e.status = 'active'"], []
+    if source_id:
+        clauses.append("e.source_id = %s")
+        params.append(source_id)
+    if course_id:
+        clauses.append("e.course_id = %s")
+        params.append(course_id)
+    params.append(limit)
+
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            f"""SELECT e.id, e.type, e.prompt, e.options, e.source_quote, p.page_no,
+                       e.source_page_id
+                  FROM student_exercises e
+             LEFT JOIN student_source_pages p ON p.id = e.source_page_id
+                 WHERE {' AND '.join(clauses)}
+              ORDER BY p.page_no NULLS LAST, e.created_at
+                 LIMIT %s""",  # nosec B608 - clauses are fixed strings
+            params,
+        )
+        rows = cur.fetchall()
+
+    # correct_answer is deliberately absent: it is not sent to the client until
+    # the answer has been submitted and graded on the server.
+    return (
+        jsonify(
+            {
+                "exercises": [
+                    {
+                        "id": r[0],
+                        "type": r[1],
+                        "prompt": r[2],
+                        "options": r[3],
+                        "source_quote": r[4],
+                        "page_no": r[5],
+                        "page_id": r[6],
+                    }
+                    for r in rows
+                ]
+            }
+        ),
+        200,
+    )
+
+
+@bp.route(f"{API}/exercises/<exercise_id>/attempt", methods=["POST"])
+@csrf_exempt
+@require_auth
+def submit_attempt(exercise_id):
+    """Grade one answer and record the attempt.
+
+    Multiple choice and numeric are decided in code, with no model call
+    (spec §8.6). Short answers are stored unscored until Phase 4c.
+    """
+    data = request.get_json(silent=True) or {}
+    answer = data.get("answer")
+    if answer is None:
+        return _bad("answer is required")
+
+    with student_cursor() as cur:
+        cur.execute(
+            """SELECT type, correct_answer, tolerance, options, rubric, explanation
+                 FROM student_exercises
+                WHERE id = %s AND status <> 'deleted'""",
+            (exercise_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return _bad("Exercise not found", 404)
+
+        exercise = {
+            "type": row[0],
+            "correct_answer": row[1],
+            "tolerance": row[2],
+            "options": row[3],
+            "rubric": row[4],
+        }
+        explanation = row[5]
+        result = grading.grade(exercise, answer)
+
+        cur.execute(
+            """INSERT INTO student_attempts
+                   (user_id, exercise_id, answer, score, feedback, graded_by)
+               VALUES (%s, %s, %s, %s, %s, %s)""",
+            (
+                g.user_id,
+                exercise_id,
+                str(answer)[:10000],
+                result["score"],
+                result["feedback"],
+                result["graded_by"],
+            ),
+        )
+
+    return (
+        jsonify(
+            {
+                "exercise_id": exercise_id,
+                "score": result["score"],
+                "correct": result["correct"],
+                "graded_by": result["graded_by"],
+                "feedback": result["feedback"],
+                # Revealed only now the answer is in.
+                "correct_answer": exercise["correct_answer"] if not result.get("pending") else None,
+                "explanation": explanation,
+            }
+        ),
+        200,
+    )
+
+
+@bp.route(f"{API}/home", methods=["GET"])
+@require_auth
+def student_home():
+    """What the home screen needs: due count, streak, recent sources."""
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            """SELECT count(*) FROM student_cards c
+          LEFT JOIN student_card_state s ON s.card_id = c.id
+              WHERE c.status = 'active'
+                AND (s.due_at IS NULL OR s.due_at <= CURRENT_TIMESTAMP)"""
+        )
+        due_today = int(cur.fetchone()[0])
+
+        cur.execute("SELECT daily_goal FROM student_profiles WHERE user_id = %s", (g.user_id,))
+        goal_row = cur.fetchone()
+
+        cur.execute(
+            "SELECT count(*) FROM student_card_reviews WHERE reviewed_at::date = CURRENT_DATE"
+        )
+        reviewed_today = int(cur.fetchone()[0])
+
+        # Consecutive days ending today or yesterday, counted from the review
+        # log rather than stored — a stored streak drifts the moment anything
+        # else writes to it.
+        cur.execute(
+            """SELECT DISTINCT reviewed_at::date AS d FROM student_card_reviews
+                ORDER BY d DESC LIMIT 400"""
+        )
+        days = [r[0] for r in cur.fetchall()]
+
+        cur.execute(
+            """SELECT id, title, status, page_count FROM student_sources
+                ORDER BY updated_at DESC LIMIT 5"""
+        )
+        recent = cur.fetchall()
+
+    streak = 0
+    if days:
+        import datetime as _dt
+
+        today = _dt.date.today()
+        cursor_day = (
+            today
+            if days[0] == today
+            else (
+                today - _dt.timedelta(days=1) if days[0] == today - _dt.timedelta(days=1) else None
+            )
+        )
+        if cursor_day is not None:
+            for day in days:
+                if day == cursor_day:
+                    streak += 1
+                    cursor_day -= _dt.timedelta(days=1)
+                elif day < cursor_day:
+                    break
+
+    return (
+        jsonify(
+            {
+                "due_today": due_today,
+                "reviewed_today": reviewed_today,
+                "daily_goal": goal_row[0] if goal_row else 20,
+                "streak_days": streak,
+                "recent_sources": [
+                    {"id": r[0], "title": r[1], "status": r[2], "page_count": r[3]} for r in recent
+                ],
+            }
+        ),
+        200,
+    )
 
 
 # ---------------------------------------------------------------------------

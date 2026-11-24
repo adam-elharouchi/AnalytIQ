@@ -106,6 +106,7 @@
     const ICON_DASHBOARD=`<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>`;
     const ICON_CODE    = `<svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`;
     const ICON_PROFILE = `<svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
+    const ICON_STUDY   = `<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/></svg>`;
     const ICON_CLASSES = `<svg viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`;
 
     if (isSuperAdmin) {
@@ -172,8 +173,17 @@
           </a>
         `;
     } else {
-      // Student navigation cards: My Classes, Code, Portfolio, Profile
+      // Student navigation cards: Study, My Classes, Code, Portfolio, Profile
+      // Study is the way into AnalytIQ Mobile. Until this existed the student
+      // app was reachable only by typing /student/home, which meant nobody
+      // found it.
       navigationGrid.innerHTML = `
+          <a href="/student/home" class="page-nav-card">
+            <span class="page-nav-icon">${ICON_STUDY}</span>
+            <h2>Study</h2>
+            <p>Scan your slides, notes or a textbook page and turn them into flashcards and practice you can do anywhere.</p>
+          </a>
+
           <a href="/student-classes" class="page-nav-card">
             <span class="page-nav-icon">${ICON_CLASSES}</span>
             <h2>My Classes</h2>

@@ -1,0 +1,52 @@
+{% extends "student/_base.html" %}
+{% block title %}Review{% endblock %}
+{% block heading %}Review{% endblock %}
+{% block tab_home %}aria-current="page"{% endblock %}
+
+{% block content %}
+<div id="stu-error" class="stu-error" hidden></div>
+
+<div id="review-progress" class="stu-progress" style="margin-bottom:1rem" hidden>
+  <div id="review-bar" class="stu-progress__bar" style="width:0%"></div>
+</div>
+
+<div id="review-card" class="stu-card" hidden>
+  <div class="stu-meta" id="review-count"></div>
+  <div id="review-front" style="margin-top:0.75rem;font-size:var(--font-size-lg)"></div>
+
+  <div id="review-back-wrap" hidden>
+    <hr style="border:none;border-top:1px solid var(--border-color);margin:1rem 0" />
+    <div id="review-back" style="font-size:var(--font-size-lg)"></div>
+    <div id="review-quote" class="stu-meta" style="margin-top:0.75rem;border-left:2px solid var(--border-color);padding-left:0.6rem"></div>
+  </div>
+
+  <button id="review-show" class="stu-btn stu-btn--primary stu-btn--block" style="margin-top:1rem">
+    Show answer
+  </button>
+
+  <!-- The four buttons from spec §4, each showing when the card comes back so
+       the student can see what they are choosing. -->
+  <div id="review-ratings" class="stu-row" style="margin-top:1rem;gap:0.4rem" hidden>
+    <button class="stu-btn stu-btn--ghost" data-rating="1" style="flex:1;flex-direction:column;padding:0 0.4rem">
+      <span>Again</span><span class="stu-meta" data-interval="again"></span>
+    </button>
+    <button class="stu-btn stu-btn--ghost" data-rating="2" style="flex:1;flex-direction:column;padding:0 0.4rem">
+      <span>Hard</span><span class="stu-meta" data-interval="hard"></span>
+    </button>
+    <button class="stu-btn stu-btn--ghost" data-rating="3" style="flex:1;flex-direction:column;padding:0 0.4rem">
+      <span>Good</span><span class="stu-meta" data-interval="good"></span>
+    </button>
+    <button class="stu-btn stu-btn--ghost" data-rating="4" style="flex:1;flex-direction:column;padding:0 0.4rem">
+      <span>Easy</span><span class="stu-meta" data-interval="easy"></span>
+    </button>
+  </div>
+</div>
+
+<div id="review-done" class="stu-empty" hidden>
+  <div class="stu-card__title">Done for now</div>
+  <p class="stu-meta" id="review-done-count" style="margin-top:0.5rem"></p>
+  <a class="stu-btn stu-btn--ghost" href="/student/home" style="margin-top:1rem">Back home</a>
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="/static/js/student-review.js?v=1"></script>{% endblock %}

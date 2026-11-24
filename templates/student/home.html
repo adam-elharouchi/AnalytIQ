@@ -1,0 +1,30 @@
+{% extends "student/_base.html" %}
+{% block title %}Home{% endblock %}
+{% block heading %}AnalytIQ{% endblock %}
+{% block tab_home %}aria-current="page"{% endblock %}
+
+{% block content %}
+<div id="stu-error" class="stu-error" hidden></div>
+
+<div class="stu-card">
+  <div class="stu-row">
+    <div>
+      <div class="stu-card__title" id="home-due">—</div>
+      <div class="stu-meta" id="home-goal"></div>
+    </div>
+    <span class="stu-pill stu-pill--info" id="home-streak" hidden></span>
+  </div>
+  <button id="home-review" class="stu-btn stu-btn--primary stu-btn--block" style="margin-top:1rem" disabled>
+    Start review
+  </button>
+</div>
+
+<button id="home-scan" class="stu-btn stu-btn--ghost stu-btn--block" style="margin-bottom:1rem">
+  Scan new pages
+</button>
+
+<h2 class="stu-card__title" id="home-recent-heading" style="margin:0 0 0.5rem" hidden>Recent</h2>
+<div id="home-recent" class="stu-stack"></div>
+{% endblock %}
+
+{% block scripts %}<script src="/static/js/student-home.js?v=1"></script>{% endblock %}

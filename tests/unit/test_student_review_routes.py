@@ -1,0 +1,241 @@
+"""
+tests/unit/test_student_review_routes.py — the Phase 4 endpoints.
+
+  GET  /api/v1/student/review/queue
+  POST /api/v1/student/cards/<id>/review
+  GET  /api/v1/student/practice
+  POST /api/v1/student/exercises/<id>/attempt
+  GET  /api/v1/student/home
+"""
+
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+AUTH = {"X-Test-User-ID": "stu-1", "X-Test-User-Role": "student"}
+
+
+@pytest.fixture
+def cursor():
+    cur = MagicMock()
+    cur.fetchone.return_value = None
+    cur.fetchall.return_value = []
+    return cur
+
+
+@pytest.fixture
+def student_cursor(cursor):
+    with patch("blueprints.student.student_cursor") as sc:
+        sc.return_value.__enter__.return_value = cursor
+        sc.return_value.__exit__.return_value = False
+        yield sc
+
+
+def _statements(cursor):
+    return " ".join(str(c) for c in cursor.execute.call_args_list)
+
+
+class TestReviewQueue:
+    def test_a_never_reviewed_card_is_due_immediately(self, client, student_cursor, cursor):
+        """A freshly generated deck enters the rotation with no extra step."""
+        cursor.fetchall.return_value = [
+            (
+                "c-1",
+                "basic",
+                "Front",
+                "Back",
+                "A quote.",
+                None,
+                3,
+                None,
+                None,
+                None,
+                0,
+                0,
+                None,
+                None,
+                None,
+            ),
+        ]
+        cursor.fetchone.return_value = (1,)
+        body = client.get("/api/v1/student/review/queue", headers=AUTH).get_json()
+        assert len(body["cards"]) == 1 and body["due_total"] == 1
+        assert "due_at IS NULL" in _statements(cursor)
+
+    def test_each_card_carries_its_button_intervals(self, client, student_cursor, cursor):
+        """So the student can see what each rating costs before choosing."""
+        cursor.fetchall.return_value = [
+            ("c-1", "basic", "F", "B", "q", None, 1, None, None, None, 0, 0, None, None, None),
+        ]
+        cursor.fetchone.return_value = (1,)
+        card = client.get("/api/v1/student/review/queue", headers=AUTH).get_json()["cards"][0]
+        assert set(card["intervals"]) == {"again", "hard", "good", "easy"}
+        assert card["intervals"]["again"] < card["intervals"]["good"]
+
+    def test_an_empty_queue_is_not_an_error(self, client, student_cursor, cursor):
+        cursor.fetchall.return_value = []
+        cursor.fetchone.return_value = (0,)
+        resp = client.get("/api/v1/student/review/queue", headers=AUTH)
+        assert resp.status_code == 200 and resp.get_json()["cards"] == []
+
+    def test_the_limit_is_capped(self, client, student_cursor, cursor):
+        cursor.fetchall.return_value = []
+        cursor.fetchone.return_value = (0,)
+        client.get("/api/v1/student/review/queue?limit=99999", headers=AUTH)
+        assert "200" in _statements(cursor)
+
+    def test_a_nonsense_limit_does_not_500(self, client, student_cursor, cursor):
+        cursor.fetchall.return_value = []
+        cursor.fetchone.return_value = (0,)
+        assert client.get("/api/v1/student/review/queue?limit=abc", headers=AUTH).status_code == 200
+
+
+class TestRateCard:
+    @pytest.mark.parametrize("bad", [0, 5, -1, "good", None])
+    def test_an_invalid_rating_is_refused(self, client, student_cursor, bad):
+        resp = client.post("/api/v1/student/cards/c-1/review", json={"rating": bad}, headers=AUTH)
+        assert resp.status_code == 400
+
+    def test_an_unknown_card_is_404(self, client, student_cursor, cursor):
+        cursor.fetchone.return_value = None
+        resp = client.post("/api/v1/student/cards/x/review", json={"rating": 3}, headers=AUTH)
+        assert resp.status_code == 404
+
+    def test_a_rating_schedules_the_card_and_logs_the_review(self, client, student_cursor, cursor):
+        cursor.fetchone.side_effect = [("c-1",), None]  # card exists, no state yet
+        resp = client.post("/api/v1/student/cards/c-1/review", json={"rating": 3}, headers=AUTH)
+        assert resp.status_code == 200
+
+        statements = _statements(cursor)
+        assert "INSERT INTO student_card_state" in statements
+        assert "INSERT INTO student_card_reviews" in statements
+        assert resp.get_json()["reps"] == 1
+
+    def test_again_is_scheduled_sooner_than_good(self, client, student_cursor, cursor):
+        """The spec §12 invariant, end to end through the endpoint."""
+        due = {}
+        for rating in (1, 3):
+            cursor.fetchone.side_effect = [("c-1",), None]
+            body = client.post(
+                "/api/v1/student/cards/c-1/review", json={"rating": rating}, headers=AUTH
+            ).get_json()
+            due[rating] = body["due_at"]
+        assert due[1] < due[3]
+
+    def test_an_again_rating_records_a_lapse(self, client, student_cursor, cursor):
+        cursor.fetchone.side_effect = [("c-1",), None]
+        body = client.post(
+            "/api/v1/student/cards/c-1/review", json={"rating": 1}, headers=AUTH
+        ).get_json()
+        assert body["lapses"] == 1
+
+
+class TestPractice:
+    def test_the_correct_answer_is_not_sent_before_the_student_answers(
+        self, client, student_cursor, cursor
+    ):
+        """Otherwise the answers are readable in devtools."""
+        cursor.fetchall.return_value = [
+            ("e-1", "mcq", "Prompt?", ["a", "b"], "A quote.", 2, "p-1"),
+        ]
+        body = client.get("/api/v1/student/practice?source_id=s-1", headers=AUTH).get_json()
+        assert "correct_answer" not in body["exercises"][0]
+        assert body["exercises"][0]["source_quote"] == "A quote."
+
+    def test_an_empty_practice_set_is_not_an_error(self, client, student_cursor, cursor):
+        cursor.fetchall.return_value = []
+        assert client.get("/api/v1/student/practice", headers=AUTH).status_code == 200
+
+
+class TestSubmitAttempt:
+    def test_an_answer_is_required(self, client, student_cursor):
+        assert (
+            client.post("/api/v1/student/exercises/e-1/attempt", json={}, headers=AUTH).status_code
+            == 400
+        )
+
+    def test_an_unknown_exercise_is_404(self, client, student_cursor, cursor):
+        cursor.fetchone.return_value = None
+        resp = client.post(
+            "/api/v1/student/exercises/x/attempt", json={"answer": "a"}, headers=AUTH
+        )
+        assert resp.status_code == 404
+
+    def test_a_numeric_answer_is_graded_in_code_and_recorded(self, client, student_cursor, cursor):
+        cursor.fetchone.return_value = ("numeric", "42", 0.5, None, None, "Because.")
+        body = client.post(
+            "/api/v1/student/exercises/e-1/attempt", json={"answer": "42.2"}, headers=AUTH
+        ).get_json()
+        assert body["correct"] is True and body["graded_by"] == "code"
+        assert "INSERT INTO student_attempts" in _statements(cursor)
+
+    def test_an_answer_outside_tolerance_is_wrong(self, client, student_cursor, cursor):
+        cursor.fetchone.return_value = ("numeric", "42", 0.1, None, None, None)
+        body = client.post(
+            "/api/v1/student/exercises/e-1/attempt", json={"answer": "50"}, headers=AUTH
+        ).get_json()
+        assert body["correct"] is False
+
+    def test_the_correct_answer_is_revealed_only_after_submitting(
+        self, client, student_cursor, cursor
+    ):
+        cursor.fetchone.return_value = ("mcq", "a", None, ["a", "b"], None, "Because.")
+        body = client.post(
+            "/api/v1/student/exercises/e-1/attempt", json={"answer": "b"}, headers=AUTH
+        ).get_json()
+        assert body["correct_answer"] == "a" and body["explanation"] == "Because."
+
+    def test_a_short_answer_is_saved_unscored(self, client, student_cursor, cursor):
+        cursor.fetchone.return_value = ("short", None, None, None, "rubric text", None)
+        body = client.post(
+            "/api/v1/student/exercises/e-1/attempt", json={"answer": "My answer"}, headers=AUTH
+        ).get_json()
+        assert body["score"] is None and body["graded_by"] is None
+
+
+class TestHome:
+    def test_reports_what_the_home_screen_needs(self, client, student_cursor, cursor):
+        cursor.fetchone.side_effect = [(7,), (20,), (3,)]
+        cursor.fetchall.side_effect = [[], [("s-1", "Lecture 4", "ready", 12)]]
+        body = client.get("/api/v1/student/home", headers=AUTH).get_json()
+        assert body["due_today"] == 7
+        assert body["daily_goal"] == 20
+        assert body["reviewed_today"] == 3
+        assert body["recent_sources"][0]["title"] == "Lecture 4"
+
+    def test_a_streak_is_counted_from_the_review_log(self, client, student_cursor, cursor):
+        """Computed, not stored — a stored streak drifts."""
+        import datetime
+
+        today = datetime.date.today()
+        cursor.fetchone.side_effect = [(0,), (20,), (1,)]
+        cursor.fetchall.side_effect = [
+            [
+                (today,),
+                (today - datetime.timedelta(days=1),),
+                (today - datetime.timedelta(days=2),),
+            ],
+            [],
+        ]
+        body = client.get("/api/v1/student/home", headers=AUTH).get_json()
+        assert body["streak_days"] == 3
+
+    def test_a_broken_streak_stops_counting(self, client, student_cursor, cursor):
+        import datetime
+
+        today = datetime.date.today()
+        cursor.fetchone.side_effect = [(0,), (20,), (0,)]
+        cursor.fetchall.side_effect = [
+            [(today,), (today - datetime.timedelta(days=3),)],
+            [],
+        ]
+        body = client.get("/api/v1/student/home", headers=AUTH).get_json()
+        assert body["streak_days"] == 1
+
+    def test_no_reviews_yet_is_a_zero_streak(self, client, student_cursor, cursor):
+        cursor.fetchone.side_effect = [(0,), (20,), (0,)]
+        cursor.fetchall.side_effect = [[], []]
+        assert client.get("/api/v1/student/home", headers=AUTH).get_json()["streak_days"] == 0
+
+    def test_requires_authentication(self, client):
+        assert client.get("/api/v1/student/home").status_code in (401, 403)

@@ -429,3 +429,62 @@ mode (4b), short-answer grading against the rubric (4c) — Phase 3 generates th
 
 **Next.** Phase 4: FSRS scheduling, the review session, the practice session,
 and code-scored MCQ and numeric grading.
+
+---
+
+## 2026-11-24 — Phase 4: review and practice
+
+**Built.** The product now has a reason to open it tomorrow.
+
+| File | What it is |
+|---|---|
+| `services/student/scheduling.py` | FSRS with an implemented SM-2 fallback |
+| `services/student/grading.py` | MCQ and numeric, decided in code |
+| `blueprints/student.py` | review queue, rate, practice, attempt, home |
+| `templates/student/{home,review,practice}.html` + JS | the three screens |
+| `templates/index.html` | a Study card — the way in (D-027) |
+| `migrations/019_student_review_state.sql` | the FSRS state columns §7 was missing |
+| `requirements.txt` | `fsrs>=6.3.3,<7.0.0`, first new dependency since Phase 1 |
+
+**Tests: 1316 passed, 10 skipped, 0 failed.** 132 new. `pip-audit` clean with
+the new dependency, bandit clean at MEDIUM+, migrations build from empty.
+
+**The schema was missing two FSRS fields.** Migration 016 was written from the
+spec's §7 table — stability, difficulty, reps, lapses, state — which omits
+`step` and `last_review`. Without `step` a learning card restarts its ladder on
+every review and never graduates; without `last_review` FSRS computes intervals
+from the wrong elapsed time. Both added in 019. This is the sort of gap that
+only appears when the algorithm is actually wired up rather than specified.
+
+**What broke, and how it was caught.**
+
+1. *Every hidden element in the student app was visible.* "Show answer" sat
+   next to the rating buttons it was supposed to be replaced by. The cause is
+   general and was silently affecting Phase 2 and 3 screens too: the UA
+   stylesheet gives `[hidden]` `display: none`, but any author rule that sets
+   `display` beats it — and `.stu-btn` is `inline-flex`, `.stu-pill` is
+   `inline-block`. One `[hidden] { display: none !important }` in
+   `student.css` fixes the lot. **Found by screenshotting the review session.**
+   The JS was correct, the tests were correct, and the markup read correctly;
+   only looking at the rendered page showed it.
+2. *`interval_minutes(state, rating, now)` took a required `rating` it never
+   used* — the function loops over all four ratings by definition. Caught by
+   calling it.
+
+**Verified beyond the suite.** The review session rendered at iPhone width: no
+overflow at 320px, rating buttons showing real intervals from the scheduler
+(`Again 1m / Hard 6m / Good 10m / Easy 6d`), and the reveal transition checked
+in both states via `offsetParent` rather than assumed from the CSS.
+
+**On the entry point.** Adam reported he could not see any of the new work on
+the live site. He was right, and nothing was broken — the student app had never
+been linked from anywhere. Every phase had deliberately left the shared
+navigation alone to protect the frozen professor product, and the cumulative
+effect was three phases reachable only by typing a URL. Fixed with one card in
+the student grid (D-027).
+
+**Deliberately not built.** Solve mode (Phase 4b), short-answer rubric grading
+(4c, D-011) — attempts are recorded unscored so nothing is lost.
+
+**Next.** Phase 4b: problem-mode scan with the frame, SymPy verification,
+try-it-first, and similar problems.
