@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Signing you in · AnalytIQ</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#111827" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <link rel="stylesheet" href="/static/css/student.css" />
+  <script src="/static/js/api-helper.js?v=2.6"></script>
+  <script src="/static/js/constants.js?v=2.6"></script>
+  <script src="/static/js/auth.js?v=2.6"></script>
+</head>
+<body>
+  <div class="stu-shell">
+    <header class="stu-header"><h1>AnalytIQ</h1></header>
+    <main class="stu-main">
+      <div class="stu-card">
+        <div class="stu-card__title" id="link-status">Signing you in…</div>
+        <p class="stu-meta" id="link-detail" style="margin-top:0.5rem">
+          One moment.
+        </p>
+        <a id="link-retry" class="stu-btn stu-btn--primary stu-btn--block"
+           href="/login" hidden style="margin-top:1rem">Back to sign in</a>
+      </div>
+    </main>
+  </div>
+  <script src="/static/js/signin-link.js?v=1"></script>
+</body>
+</html>

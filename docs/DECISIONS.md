@@ -823,3 +823,154 @@ Demonstrated by reverting the constraint to its migration-016 form: 3 of the
 The wider lesson is recorded here because it will recur: **a mocked cursor
 proves nothing about SQL.** Anything that depends on a constraint, a column
 existing, or a type needs a test against a real database.
+
+---
+
+## D-037 — The job bodies are tested against a real database, not a mock cursor
+**Date:** 2026-11-24 · **Phase:** 4c follow-up · **Decided by:** Claude
+
+**Decided.** `tests/integration/test_student_worker_jobs.py` runs
+`extract_source`, `generate_source` and `solve_problem` against real
+Postgres, mocking only the two things that leave the machine — `core.storage`
+and `services.student.provider`. Every INSERT, UPDATE, CHECK constraint,
+foreign key and RLS policy the tasks touch is actually executed, and the
+assertions read rows back rather than inspecting calls.
+
+**Alternatives.** Keep mocking `student_cursor` and add more unit tests. Add
+a linter that checks SQL strings against the schema.
+
+**Why.** `tests/unit/test_student_worker.py` patches `student_cursor` with a
+`MagicMock`, which accepts any SQL at all: wrong column names, wrong
+placeholder counts, values no constraint allows. It is a good test of control
+flow and says nothing about whether the statements are valid. That is not a
+theoretical weakness — it is why Phase 4b's `status = 'solving'` reached
+production as a 500.
+
+Demonstrated rather than asserted. With a column renamed to `rubric_pointz`
+in the exercise INSERT, the new integration tests fail and **the 21 old unit
+tests all pass**. With `_set_source_status(..., "finished")`, seven of the new
+tests fail.
+
+The unit tests stay. They are fast and they cover branches that are awkward
+to set up for real (a storage outage, an exhausted retry budget). The point is
+that they are no longer the only thing standing between a bad statement and a
+student.
+
+Coverage of `workers/student_tasks.py` went 59% → 78% as a side effect, which
+is not the reason — the reason is that the uncovered lines were the ones that
+write to the database.
+
+---
+
+## D-038 — Students land in the student app
+**Date:** 2026-11-24 · **Phase:** 5 · **Decided by:** Adam
+
+**Decided.** After sign-in, a student goes to `/student/home`; everyone else
+still goes to `/home`. The installed app's `start_url` is the same
+`/student/home`, so the website and the icon agree. The professor platform is
+unchanged and still at `/home` for the accounts it is for.
+
+**Alternatives.** Put every account in the student app. Build a separate
+desktop-friendly student page for browsers and send only the installed app to
+the mobile one. Keep `/home` for everyone and rely on the Study card (D-027).
+
+**Why.** Adam's call, from three options. The product is now a student mobile
+app, and until this change signing up for it landed you on a desktop page
+built for marking other people's work, with the thing you came for reachable
+only by finding a card in a navigation grid.
+
+One surface rather than two because two student experiences is two to
+maintain for a product with no users yet, and because `start_url` forces the
+question anyway: the icon has to open *somewhere*, and anywhere other than
+where the website sends you is a split that has to be justified every time
+either one changes.
+
+---
+
+## D-039 — The service worker never caches the API, and can always be removed
+**Date:** 2026-11-24 · **Phase:** 5 · **Decided by:** Claude
+
+**Decided.** The app shell is cached cache-first; anything under `/api/` goes
+to the network with no fallback, ever. The cache name carries a version and
+activation deletes every other cache. `skipWaiting` and `clients.claim` make
+a deploy take effect on the next navigation. A `selfDestruct` path unregisters
+the worker and clears its caches, reachable from the settings screen.
+
+**Alternatives.** Stale-while-revalidate on read-only API calls. No service
+worker at all. Cache the API with a short TTL.
+
+**Why.** A service worker is the only thing in this codebase that can break
+the app for a person and *keep* it broken, because it outlives the page and
+will serve its own stale copy after a deploy. Everything above is about
+making that impossible rather than unlikely.
+
+The API exclusion is absolute because a stale API response does not look
+stale. A cached review queue shows yesterday's due cards as though they were
+today's, and a cached deck shows cards the student deleted. A stale
+stylesheet is visible; a stale number is not.
+
+Writing the test for this found a real bug: `/sw.js` is a `.js` file, so the
+static-asset hook in `core/factory.py` was overriding its `no-store` with
+`public, max-age=86400`. A worker cached for a day cannot be replaced for a
+day, which is the exact failure the header exists to prevent — one bad deploy
+becoming a permanent one.
+
+---
+
+## D-040 — A magic link is hashed at rest and single use
+**Date:** 2026-11-24 · **Phase:** 5 · **Decided by:** Claude
+
+**Decided.** Magic-link tokens live in their own table, stored as SHA-256
+hashes, valid once, and expiring in 15 minutes. The exchange marks the row
+used before issuing anything, guarded by `WHERE used_at IS NULL`, so two
+simultaneous exchanges cannot both succeed. It then goes through
+`_issue_session` — the same function password sign-in uses.
+
+**Alternatives.** Reuse the `password_resets` table. Store the token in plain
+text, as `password_resets` does. Copy the account checks from `signin`.
+
+**Why.** A magic link is a bearer credential: whoever holds it *is* signed in.
+A table of plain live tokens is a table of live sessions, which is a very
+different thing to find in a database dump than a table of password-reset
+tokens — and so this does not copy that table's choice.
+
+Its own table rather than a reuse because a reset token authorises *changing
+a credential* and a magic link authorises *becoming the user*. One leaking
+into the other's code path would be a privilege mistake nobody would catch in
+a diff.
+
+`_issue_session` was extracted from `signin` rather than copied for the same
+reason: two sets of account-status checks is a bug waiting for someone to add
+a status to one and not the other, and the shape of that bug is "a disabled
+account can sign in through the side door". There is a test for exactly that.
+
+SHA-256 rather than bcrypt because the token is 32 bytes from `secrets`, not
+a human-chosen password: there is no dictionary to defend against, and the
+exchange stays one indexed lookup.
+
+---
+
+## D-041 — Reviewing works offline; scanning says it cannot
+**Date:** 2026-11-24 · **Phase:** 5 · **Decided by:** Claude
+
+**Decided.** The review queue is kept in `localStorage`, so the app opens to
+the cards that were due when it last had a connection. A rating that cannot
+be sent is queued and replayed in order on reconnect, and the card advances
+on screen immediately. Scanning checks `navigator.onLine` and refuses with an
+explanation.
+
+**Alternatives.** Full offline with a background sync queue for scans. No
+offline support. Block the student on a card until the rating is accepted.
+
+**Why.** Reviewing is the one thing a student does that genuinely happens
+without a signal — a train, a basement library. It is also the only one that
+*can* work offline: scanning needs a vision model, and solving needs SymPy on
+the server.
+
+Queueing a scan silently would be worse than refusing it. The student puts
+the phone away believing the scan is under way and finds nothing later. The
+refusal says what is wrong and what still works.
+
+The server stays the authority on scheduling. A replayed rating goes through
+the same endpoint, so FSRS computes exactly what it would have computed live;
+only the arrival time differs.

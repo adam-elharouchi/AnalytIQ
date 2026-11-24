@@ -194,6 +194,11 @@ STUDENT_SOLVE_TIMEOUT_SECONDS = float(os.getenv("STUDENT_SOLVE_TIMEOUT_SECONDS",
 # who marks ten answers should still be able to scan their lecture (D-034).
 STUDENT_DAILY_GRADING_LIMIT = int(os.getenv("STUDENT_DAILY_GRADING_LIMIT", 40))
 
+# Magic-link sign-in (spec §6, D-003). A link is single-use and short-lived:
+# it arrives in an inbox, which is a less private place than a password field,
+# so the window in which a forwarded or logged URL is worth anything is small.
+MAGIC_LINK_EXPIRY_MINUTES = int(os.getenv("MAGIC_LINK_EXPIRY_MINUTES", 15))
+
 # Test/staging switch: makes the primary model fail so the fallback path can be
 # exercised against the real API, not only against mocks. Never set in
 # production — config.validate() rejects it there.
@@ -205,12 +210,17 @@ STUDENT_AI_FORCE_PRIMARY_FAILURE = (
 # EMAIL CONFIGURATION
 # ============================================================================
 
+# SMTP settings. Nothing sends over SMTP -- core/email.py uses Resend -- so
+# these are inert, kept only because removing a public config name is a
+# breaking change for anyone who set one. MAIL_DEFAULT_SENDER is the live one:
+# it is the From address Resend puts on every message, and it must be on a
+# domain verified in Resend or delivery fails.
 MAIL_SERVER = os.getenv("MAIL_SERVER", "smtp.gmail.com")
 MAIL_PORT = int(os.getenv("MAIL_PORT", 587))
 MAIL_USE_TLS = os.getenv("MAIL_USE_TLS", "True").lower() == "true"
 MAIL_USERNAME = os.getenv("MAIL_USERNAME")
 MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")
-MAIL_DEFAULT_SENDER = os.getenv("MAIL_DEFAULT_SENDER", "noreply@analytiq.com")
+MAIL_DEFAULT_SENDER = os.getenv("MAIL_DEFAULT_SENDER", "adamelharouchi@myanalytiq.org")
 RESEND_API_KEY = os.getenv("RESEND_API_KEY")
 
 # ============================================================================
@@ -458,10 +468,19 @@ def validate_config():
     if STUDENT_AI_FORCE_PRIMARY_FAILURE and os.getenv("FLASK_ENV") == "production":
         errors.append("STUDENT_AI_FORCE_PRIMARY_FAILURE must not be set in production")
 
-    # Check email config if notifications enabled
+    # Check email config if notifications enabled.
+    #
+    # This asked for MAIL_USERNAME and MAIL_PASSWORD until 2026-11-24, which
+    # was wrong in both directions: nothing in the application sends over SMTP
+    # (there is no smtplib anywhere), and the credential that *does* send --
+    # RESEND_API_KEY, used by core/email.py -- was never checked. Turning
+    # FEATURE_EMAIL on would have demanded two unused secrets and then failed
+    # at the first send for the want of a third.
     if FEATURE_EMAIL_NOTIFICATIONS:
-        if not MAIL_USERNAME or not MAIL_PASSWORD:
-            errors.append("MAIL_USERNAME and MAIL_PASSWORD required when FEATURE_EMAIL is enabled")
+        if not RESEND_API_KEY:
+            errors.append("RESEND_API_KEY is required when FEATURE_EMAIL is enabled")
+        if not MAIL_DEFAULT_SENDER:
+            errors.append("MAIL_DEFAULT_SENDER is required when FEATURE_EMAIL is enabled")
 
     # Check secret key in production
     if ENV == "production" and SECRET_KEY == "dev-secret-key-change-in-production":

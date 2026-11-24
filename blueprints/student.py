@@ -1153,6 +1153,7 @@ def practice_queue():
 @bp.route(f"{API}/exercises/<exercise_id>/attempt", methods=["POST"])
 @csrf_exempt
 @require_auth
+@rate_limit("120 per hour")
 def submit_attempt(exercise_id):
     """Grade one answer and record the attempt.
 

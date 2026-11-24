@@ -1,0 +1,66 @@
+{% extends "student/_base.html" %}
+{% block title %}Settings{% endblock %}
+{% block heading %}Settings{% endblock %}
+
+{% block content %}
+<div id="stu-error" class="stu-error" hidden></div>
+
+<section class="stu-card">
+  <div class="stu-card__title">You</div>
+  <label class="stu-field">
+    <span class="stu-meta">Name</span>
+    <input id="set-name" class="stu-input" type="text" maxlength="120"
+           placeholder="What should we call you?" />
+  </label>
+  <label class="stu-field">
+    <span class="stu-meta">School or university</span>
+    <input id="set-school" class="stu-input" type="text" maxlength="200"
+           placeholder="Optional" />
+  </label>
+  <label class="stu-field">
+    <span class="stu-meta">Cards a day</span>
+    <input id="set-goal" class="stu-input" type="number" min="1" max="500" />
+  </label>
+  <button id="set-save" class="stu-btn stu-btn--primary stu-btn--block"
+          style="margin-top:0.75rem">Save</button>
+  <div id="set-saved" class="stu-meta" hidden style="margin-top:0.5rem">Saved.</div>
+</section>
+
+<section class="stu-card">
+  <div class="stu-card__title">Courses</div>
+  <p class="stu-meta" style="margin-top:0.3rem">
+    Group your scans. Optional — a scan without one still works.
+  </p>
+  <div id="set-courses" class="stu-stack" style="margin-top:0.6rem"></div>
+  <div class="stu-row" style="margin-top:0.6rem; gap:0.5rem">
+    <input id="set-course-name" class="stu-input" type="text" maxlength="255"
+           placeholder="e.g. Corporate Finance" style="flex:1" />
+    <button id="set-course-add" class="stu-btn stu-btn--ghost">Add</button>
+  </div>
+</section>
+
+<section class="stu-card" id="set-install-card" hidden>
+  <div class="stu-card__title">Add to your home screen</div>
+  <p class="stu-meta" style="margin-top:0.3rem">
+    Opens straight to your cards, without the browser around it, and your
+    review session keeps working without a signal.
+  </p>
+  <button id="set-install" class="stu-btn stu-btn--primary stu-btn--block"
+          style="margin-top:0.75rem">Install</button>
+</section>
+
+<section class="stu-card">
+  <div class="stu-card__title">This device</div>
+  <p class="stu-meta" style="margin-top:0.3rem">
+    If the app is behaving oddly or seems stuck on an old version, this
+    clears what it has stored on this device. Nothing you scanned is
+    affected — that lives on the server.
+  </p>
+  <button id="set-reset" class="stu-btn stu-btn--ghost stu-btn--block"
+          style="margin-top:0.75rem">Reset the app on this device</button>
+  <button id="set-signout" class="stu-btn stu-btn--ghost stu-btn--block"
+          style="margin-top:0.5rem">Sign out</button>
+</section>
+{% endblock %}
+
+{% block scripts %}<script src="/static/js/student-settings.js?v=1"></script>{% endblock %}

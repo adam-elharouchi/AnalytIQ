@@ -53,6 +53,76 @@
     el.show.hidden = true;
   }
 
+
+  /* ------------------------------------------------------------- offline
+   *
+   * Reviewing is the one thing a student does that genuinely should work
+   * without a signal — a train, a basement library, a lecture hall with no
+   * bars. Scanning cannot (it needs a vision model) and says so instead.
+   *
+   * Two pieces:
+   *
+   *   - the queue is kept in localStorage, so opening the app offline
+   *     shows the cards that were due when it last had a connection;
+   *   - a rating that cannot be sent is queued and replayed on reconnect,
+   *     in order. The card still advances on screen, because making a
+   *     student sit on a card until the network returns is the behaviour
+   *     the offline support exists to avoid.
+   *
+   * The server stays the authority. A replayed rating goes through the
+   * same endpoint, so FSRS schedules it exactly as it would have live;
+   * the only thing that changes is when it arrives.
+   */
+  var QUEUE_KEY = 'analytiq.review.queue';
+  var PENDING_KEY = 'analytiq.review.pending';
+
+  function readStore(key, fallback) {
+    try {
+      var raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (e) {
+      return fallback;  // private mode, cleared storage, corrupt value
+    }
+  }
+
+  function writeStore(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (e) {
+      // Storage full or blocked. Offline support is a bonus; losing it
+      // must not stop the session that is happening right now.
+    }
+  }
+
+  function queuePending(cardId, rating) {
+    var pending = readStore(PENDING_KEY, []);
+    pending.push({ card_id: cardId, rating: rating, at: Date.now() });
+    writeStore(PENDING_KEY, pending);
+  }
+
+  /** Replay queued ratings oldest first. Stops at the first failure so
+   *  order is preserved and nothing is sent twice. */
+  async function flushPending() {
+    var pending = readStore(PENDING_KEY, []);
+    if (!pending.length) return;
+
+    var remaining = pending.slice();
+    while (remaining.length) {
+      var item = remaining[0];
+      try {
+        var resp = await authFetch('/api/v1/student/cards/' + item.card_id + '/review', {
+          method: 'POST',
+          body: JSON.stringify({ rating: item.rating })
+        });
+        if (!resp.ok) break;
+        remaining.shift();
+      } catch (e) {
+        break;  // still offline
+      }
+    }
+    writeStore(PENDING_KEY, remaining);
+  }
+
   async function rate(rating) {
     var card = queue[index];
     Array.prototype.forEach.call(el.ratings.querySelectorAll('button'), function (b) { b.disabled = true; });
@@ -72,7 +142,14 @@
       index += 1;
       render();
     } catch (e) {
-      showError(e.message);
+      // Offline, or the server is unreachable. Queue it and carry on: the
+      // alternative is stranding the student on one card until the signal
+      // comes back, which is exactly what offline support is for.
+      queuePending(card.id, rating);
+      if (rating === 1) queue.push(card);
+      done += 1;
+      index += 1;
+      render();
     } finally {
       Array.prototype.forEach.call(el.ratings.querySelectorAll('button'), function (b) { b.disabled = false; });
     }
@@ -88,16 +165,31 @@
   }
 
   async function load() {
+    // Anything rated while offline goes first, so the queue that comes
+    // back already reflects it.
+    await flushPending();
+
     try {
       var resp = await authFetch('/api/v1/student/review/queue');
       if (!resp.ok) throw new Error('Could not load your review queue');
       var data = await resp.json();
       queue = data.cards || [];
+      writeStore(QUEUE_KEY, queue);
       total = queue.length;
       if (!total) { finish(); return; }
       render();
     } catch (e) {
-      showError(e.message);
+      // No network. Fall back to the cards that were due last time we had
+      // one, which is what makes an installed app worth installing.
+      queue = readStore(QUEUE_KEY, []);
+      total = queue.length;
+      if (!total) {
+        showError('You are offline and there are no saved cards on this device yet.');
+        finish();
+        return;
+      }
+      showError('You are offline — reviewing saved cards. Your ratings will sync later.');
+      render();
     }
   }
 
@@ -123,6 +215,7 @@
     Array.prototype.forEach.call(el.ratings.querySelectorAll('button'), function (b) {
       b.addEventListener('click', function () { rate(parseInt(b.dataset.rating, 10)); });
     });
+    window.addEventListener('online', function () { flushPending(); });
     load();
   });
 })();

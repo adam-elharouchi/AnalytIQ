@@ -16,6 +16,15 @@ services:
         value: "3.11.9"
       - key: FLASK_ENV
         value: production
+      # preDeployCommand above runs db_migrate.py, which exits non-zero on a
+      # failed migration and so blocks the deploy. The boot-time runner in
+      # core/factory.py only logs a warning, so leaving it on means every
+      # worker start retries migrations through a path that cannot fail
+      # loudly. One gate is enough, and it should be the one that stops a
+      # broken deploy (gap audit G-6). This is the change the comment above
+      # preDeployCommand asks for once that step is confirmed working.
+      - key: RUN_MIGRATIONS_ON_BOOT
+        value: "false"
 
     # Cache-Control headers are set by Flask's after_request hook (app.py):
     #   /api/*  → Cache-Control: no-store, no-cache  (never cached by proxies)

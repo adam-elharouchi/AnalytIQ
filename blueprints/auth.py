@@ -182,6 +182,84 @@ def signup():
         return jsonify({"error": "An unexpected error occurred. Please try again."}), 500
 
 
+def _account_status(conn, user_id):
+    """(account_status, requires_password_reset) for a user, or None.
+
+    Tolerates a database where the newer columns do not exist yet, which is
+    why it is this long: a pre-migration deployment must still be able to
+    sign people in rather than 500.
+    """
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT account_status, requires_password_reset FROM users WHERE user_id = %s",
+                (user_id,),
+            )
+            return cur.fetchone()
+    except Exception:
+        conn.rollback()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT account_status FROM users WHERE user_id = %s", (user_id,))
+                row = cur.fetchone()
+            return (row[0], False) if row else None
+        except Exception:
+            conn.rollback()
+            return None
+
+
+def _issue_session(conn, user_id, name, user_email, role, tenant_id):
+    """Check the account may sign in, then mint its tokens.
+
+    Extracted from `signin` so that magic-link sign-in goes through exactly
+    the same gate. A second copy of these checks would be a privilege bug
+    waiting for someone to add a status to one and not the other: a disabled
+    account must not be able to walk in through the side door because that
+    door forgot to look.
+
+    Returns the Flask response tuple, so both callers end identically.
+    """
+    status_row = _account_status(conn, user_id)
+    if status_row:
+        if status_row[0] == "disabled":
+            return jsonify({"error": "Account is disabled. Contact support."}), 403
+        if status_row[0] == "pending_approval":
+            return jsonify({"error": "Account pending approval by an administrator."}), 403
+        if status_row[0] == "denied":
+            return jsonify({"error": "Account registration was denied. Contact support."}), 403
+
+    requires_reset = bool(status_row and status_row[1])
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET last_login = NOW() WHERE user_id = %s", (user_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+
+    _tv = get_user_token_version(conn, user_id)
+    token = create_jwt_token(
+        user_id,
+        role=role,
+        name=name,
+        email=user_email,
+        tenant_id=tenant_id,
+        token_version=_tv,
+    )
+    resp = {
+        "id": user_id,
+        "user_id": user_id,
+        "name": name,
+        "email": user_email,
+        "role": role,
+        "token": token,
+        "refresh_token": create_refresh_token(user_id, token_version=_tv),
+    }
+    if requires_reset:
+        resp["requires_password_reset"] = True
+    return jsonify(resp), 200
+
+
 @bp.route("/api/users/signin", methods=["POST"])
 @csrf_exempt
 @limiter.limit("10 per minute")
@@ -225,69 +303,7 @@ def signin():
                 logger.warning("Password migration failed for %s", email, exc_info=True)
                 conn.rollback()
 
-        # Check account status before issuing a token.
-        # Gracefully fall back if new columns don't exist yet (pre-migration).
-        status_row = None
-        try:
-            cur2 = conn.cursor()
-            cur2.execute(
-                "SELECT account_status, requires_password_reset FROM users WHERE user_id = %s",
-                (user_id,),
-            )
-            status_row = cur2.fetchone()
-            cur2.close()
-        except Exception:
-            conn.rollback()
-            # columns not yet added — fetch only account_status
-            try:
-                cur2b = conn.cursor()
-                cur2b.execute("SELECT account_status FROM users WHERE user_id = %s", (user_id,))
-                row = cur2b.fetchone()
-                cur2b.close()
-                status_row = (row[0], False) if row else None
-            except Exception:
-                conn.rollback()
-
-        if status_row:
-            if status_row[0] == "disabled":
-                return jsonify({"error": "Account is disabled. Contact support."}), 403
-            if status_row[0] == "pending_approval":
-                return jsonify({"error": "Account pending approval by an administrator."}), 403
-            if status_row[0] == "denied":
-                return jsonify({"error": "Account registration was denied. Contact support."}), 403
-
-        requires_reset = bool(status_row and status_row[1])
-
-        # Record last login timestamp
-        try:
-            cur3 = conn.cursor()
-            cur3.execute("UPDATE users SET last_login = NOW() WHERE user_id = %s", (user_id,))
-            cur3.close()
-            conn.commit()
-        except Exception:
-            conn.rollback()
-
-        _tv = get_user_token_version(conn, user_id)
-        token = create_jwt_token(
-            user_id,
-            role=role,
-            name=name,
-            email=user_email,
-            tenant_id=tenant_id,
-            token_version=_tv,
-        )
-        resp = {
-            "id": user_id,
-            "user_id": user_id,
-            "name": name,
-            "email": user_email,
-            "role": role,
-            "token": token,
-            "refresh_token": create_refresh_token(user_id, token_version=_tv),
-        }
-        if requires_reset:
-            resp["requires_password_reset"] = True
-        return jsonify(resp), 200
+        return _issue_session(conn, user_id, name, user_email, role, tenant_id)
 
     except Exception as e:
         if conn:
@@ -504,4 +520,210 @@ def reset_password():
         if conn:
             conn.rollback()
         logger.error("Unexpected error: %s", e, exc_info=True)
+        return jsonify({"error": "An unexpected error occurred. Please try again."}), 500
+
+
+# ---------------------------------------------------------------------------
+# Magic-link sign-in (spec §6, D-003, Phase 5)
+# ---------------------------------------------------------------------------
+
+
+def _hash_magic_token(token):
+    """SHA-256 of a magic-link token.
+
+    The token is stored hashed and compared hashed. `password_resets` stores
+    its tokens in plain text; that is not copied here, because a magic link
+    is a bearer credential — whoever holds it *is* signed in — so a table of
+    live plain tokens is a table of live sessions. SHA-256 rather than bcrypt
+    on purpose: the token is 32 bytes of `secrets` output, not a human-chosen
+    password, so there is nothing for a slow hash to defend against and the
+    exchange stays a single indexed lookup.
+    """
+    import hashlib
+
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _send_magic_link_email(to_email, user_name, link, minutes):
+    from core.email import send_email
+
+    subject = "Your AnalytIQ sign-in link"
+    body = f"""
+      <p>Hello {user_name or "there"},</p>
+      <p>Here is your sign-in link for AnalytIQ. It works once and expires in
+         {minutes} minutes.</p>
+      <p><a href="{link}">Sign in to AnalytIQ</a></p>
+      <p>If you did not ask for this, you can ignore it — nothing has changed
+         on your account, and the link cannot be used to change your password.</p>
+    """
+    send_email(to_email=to_email, subject=subject, html_content=body)
+
+
+@bp.route("/api/auth/signin-methods", methods=["GET"])
+def signin_methods():
+    """Which sign-in methods this deployment can actually offer.
+
+    The login page asks before showing the magic-link button. A button that
+    accepts a click and sends nothing looks exactly like a lost email, and
+    the student waits for a message that was never attempted. This mirrors
+    how the SSO section already decides whether to appear.
+
+    Deliberately unauthenticated and deliberately dull: it reports a
+    deployment capability, the same one the login form would reveal by
+    having the button at all.
+    """
+    return jsonify(
+        {
+            "password": True,
+            "magic_link": bool(config.FEATURE_EMAIL_NOTIFICATIONS and config.RESEND_API_KEY),
+        }
+    )
+
+
+@bp.route("/api/auth/magic-link", methods=["POST"])
+@csrf_exempt
+@limiter.limit("5 per hour")
+def request_magic_link():
+    """Email a single-use sign-in link.
+
+    Always answers the same way whether or not the address has an account.
+    That is the whole reason this endpoint cannot tell you anything useful:
+    a different response for a known address turns it into an oracle for
+    which of your users exist, which is worth more to an attacker than the
+    link itself.
+    """
+    import secrets
+    from datetime import datetime, timedelta
+
+    data = request.json or {}
+    email = (data.get("email") or "").strip()
+
+    same_answer = (
+        jsonify(
+            {
+                "success": True,
+                "message": "If that address has an account, a sign-in link is on its way.",
+            }
+        ),
+        200,
+    )
+
+    if not email or not validate_email(email):
+        return jsonify({"error": "Invalid email address"}), 400
+
+    if not config.FEATURE_EMAIL_NOTIFICATIONS:
+        # Saying so plainly beats accepting the request and silently sending
+        # nothing, which looks identical to a lost email.
+        return jsonify({"error": "Email sign-in is not enabled on this deployment."}), 503
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        user = auth_repo.get_user_by_email(conn, email)
+        if not user:
+            return same_answer
+
+        user_id, name = user[0], user[1]
+        token = secrets.token_urlsafe(32)
+        minutes = config.MAGIC_LINK_EXPIRY_MINUTES
+        expires_at = datetime.utcnow() + timedelta(minutes=minutes)
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO magic_link_tokens "
+                "(user_id, email, token_hash, expires_at, requested_ip) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (user_id, email, _hash_magic_token(token), expires_at, request.remote_addr),
+            )
+        conn.commit()
+
+        base = (config.FRONTEND_URL or request.host_url).rstrip("/")
+        link = f"{base}/signin-link?token={token}"
+        try:
+            _send_magic_link_email(email, name, link, minutes)
+        except Exception:
+            # The row is already written; a send failure must not leak that
+            # the address exists, so the answer does not change.
+            logger.warning("Could not send a magic link to %s", email, exc_info=True)
+
+        return same_answer
+
+    except Exception:
+        logger.error("Magic-link request failed", exc_info=True)
+        if conn:
+            conn.rollback()
+        return jsonify({"error": "An unexpected error occurred. Please try again."}), 500
+
+
+@bp.route("/api/auth/magic-link/consume", methods=["POST"])
+@csrf_exempt
+@limiter.limit("20 per hour")
+def consume_magic_link():
+    """Exchange a sign-in link for a session.
+
+    Goes through `_issue_session`, the same gate as password sign-in, so a
+    disabled or unapproved account cannot walk in through this door.
+
+    The token is marked used **before** the session is issued and only if it
+    was unused at that moment, so two simultaneous exchanges cannot both
+    succeed: the UPDATE's own WHERE clause is the lock.
+    """
+    from datetime import datetime
+
+    data = request.json or {}
+    token = (data.get("token") or "").strip()
+    if not token:
+        return jsonify({"error": "Missing token"}), 400
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, user_id, expires_at, used_at FROM magic_link_tokens "
+                "WHERE token_hash = %s",
+                (_hash_magic_token(token),),
+            )
+            row = cur.fetchone()
+
+        if row is None:
+            return jsonify({"error": "That sign-in link is not valid."}), 400
+
+        link_id, user_id, expires_at, used_at = row
+        if used_at is not None:
+            # Distinguished from "not valid" on purpose: a student who taps
+            # the link twice should be told what happened, not accused of
+            # something. It reveals nothing — you had to hold the token to
+            # get this far.
+            return jsonify({"error": "That sign-in link has already been used."}), 400
+        if expires_at < datetime.utcnow():
+            return jsonify({"error": "That sign-in link has expired."}), 400
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE magic_link_tokens SET used_at = CURRENT_TIMESTAMP "
+                "WHERE id = %s AND used_at IS NULL",
+                (link_id,),
+            )
+            claimed = cur.rowcount
+        conn.commit()
+
+        if claimed == 0:
+            return jsonify({"error": "That sign-in link has already been used."}), 400
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT user_id, name, email, role, tenant_id FROM users WHERE user_id = %s",
+                (user_id,),
+            )
+            user = cur.fetchone()
+        if user is None:
+            return jsonify({"error": "That sign-in link is not valid."}), 400
+
+        return _issue_session(conn, user[0], user[1], user[2], user[3], user[4])
+
+    except Exception:
+        logger.error("Magic-link exchange failed", exc_info=True)
+        if conn:
+            conn.rollback()
         return jsonify({"error": "An unexpected error occurred. Please try again."}), 500

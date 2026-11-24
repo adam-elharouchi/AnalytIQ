@@ -1,0 +1,163 @@
+/* AnalytIQ Mobile — settings (Phase 5, gap audit G-15).
+ *
+ * Profile and courses have had working, tested APIs since Phase 1 and no
+ * screen at all, which meant `student_sources.course_id` could never be
+ * set and every scan was uncategorised. This is that screen, and it is also
+ * the natural home for "add to home screen", sign-out, and the way out of a
+ * wedged service worker.
+ */
+(function () {
+  'use strict';
+
+  var el = {};
+
+  function fail(message) {
+    el.error.textContent = message;
+    el.error.hidden = false;
+  }
+
+  async function jsonOrThrow(resp, fallback) {
+    if (resp.ok) return resp.json();
+    var body = {};
+    try { body = await resp.json(); } catch (e) { /* empty */ }
+    throw new Error(body.error || fallback);
+  }
+
+  /* ----------------------------------------------------------- profile */
+
+  async function loadProfile() {
+    var p = await jsonOrThrow(
+      await authFetch('/api/v1/student/profile'), 'Could not load your profile');
+    el.name.value = p.display_name || '';
+    el.school.value = p.school || '';
+    el.goal.value = p.daily_goal || 20;
+  }
+
+  async function saveProfile() {
+    el.save.disabled = true;
+    el.saved.hidden = true;
+    try {
+      await jsonOrThrow(
+        await authFetch('/api/v1/student/profile', {
+          method: 'PUT',
+          body: JSON.stringify({
+            display_name: el.name.value.trim(),
+            school: el.school.value.trim(),
+            daily_goal: parseInt(el.goal.value, 10) || 20
+          })
+        }),
+        'Could not save that');
+      el.saved.hidden = false;
+    } catch (e) {
+      fail(e.message);
+    }
+    el.save.disabled = false;
+  }
+
+  /* ----------------------------------------------------------- courses */
+
+  function courseRow(course) {
+    var row = document.createElement('div');
+    row.className = 'stu-row';
+    var name = document.createElement('span');
+    name.textContent = course.name;
+    row.appendChild(name);
+    return row;
+  }
+
+  async function loadCourses() {
+    var body = await jsonOrThrow(
+      await authFetch('/api/v1/student/courses'), 'Could not load your courses');
+    var courses = body.courses || [];
+    el.courses.innerHTML = '';
+    if (!courses.length) {
+      var none = document.createElement('div');
+      none.className = 'stu-meta';
+      none.textContent = 'No courses yet.';
+      el.courses.appendChild(none);
+      return;
+    }
+    courses.forEach(function (c) { el.courses.appendChild(courseRow(c)); });
+  }
+
+  async function addCourse() {
+    var name = el.courseName.value.trim();
+    if (!name) return;
+    el.courseAdd.disabled = true;
+    try {
+      await jsonOrThrow(
+        await authFetch('/api/v1/student/courses', {
+          method: 'POST',
+          body: JSON.stringify({ name: name })
+        }),
+        'Could not add that course');
+      el.courseName.value = '';
+      await loadCourses();
+    } catch (e) {
+      fail(e.message);
+    }
+    el.courseAdd.disabled = false;
+  }
+
+  /* ------------------------------------------------------- install etc */
+
+  function wireInstall() {
+    function show() {
+      if (window.analytiqCanInstall && window.analytiqCanInstall()) {
+        el.installCard.hidden = false;
+      }
+    }
+    // The browser may fire beforeinstallprompt before or after this script
+    // runs, so listen and also check once.
+    window.addEventListener('analytiq:installable', show);
+    show();
+
+    el.install.addEventListener('click', function () {
+      if (!window.analytiqInstall) return;
+      window.analytiqInstall().then(function (accepted) {
+        if (accepted) el.installCard.hidden = true;
+      });
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    el = {
+      error: document.getElementById('stu-error'),
+      name: document.getElementById('set-name'),
+      school: document.getElementById('set-school'),
+      goal: document.getElementById('set-goal'),
+      save: document.getElementById('set-save'),
+      saved: document.getElementById('set-saved'),
+      courses: document.getElementById('set-courses'),
+      courseName: document.getElementById('set-course-name'),
+      courseAdd: document.getElementById('set-course-add'),
+      installCard: document.getElementById('set-install-card'),
+      install: document.getElementById('set-install'),
+      reset: document.getElementById('set-reset'),
+      signout: document.getElementById('set-signout')
+    };
+
+    el.save.addEventListener('click', saveProfile);
+    el.courseAdd.addEventListener('click', addCourse);
+    wireInstall();
+
+    el.reset.addEventListener('click', function () {
+      var done = window.analytiqResetApp ? window.analytiqResetApp() : Promise.resolve();
+      done.then(function () { window.location.reload(); });
+    });
+
+    el.signout.addEventListener('click', function () {
+      if (typeof authManager !== 'undefined' && authManager && authManager.signOut) {
+        authManager.signOut();
+      } else {
+        localStorage.removeItem('authToken');
+        localStorage.removeItem('refreshToken');
+        localStorage.removeItem('currentUser');
+        window.location.href = '/login';
+      }
+    });
+
+    loadProfile().catch(function (e) { fail(e.message); });
+    loadCourses().catch(function (e) { fail(e.message); });
+  });
+})();

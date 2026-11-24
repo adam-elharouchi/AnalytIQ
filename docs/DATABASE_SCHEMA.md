@@ -1,6 +1,6 @@
 # AnalytIQ Database Schema Reference
 
-33 tables in PostgreSQL (>= 13 -- `gen_random_uuid()` is used as a column default).
+46 tables in PostgreSQL (>= 13 -- `gen_random_uuid()` is used as a column default).
 
 The schema has a single home: the numbered SQL files in `migrations/`.
 `migrations/000_initial_schema.sql` creates all of it from nothing and each later
@@ -60,6 +60,8 @@ by `scripts/dump_schema_doc.py`; see the end of this file.
 **Student portfolios** -- [`portfolio_profiles`](#portfolio_profiles) · [`portfolio_items`](#portfolio_items) · [`portfolio_views`](#portfolio_views)
 
 **Platform administration** -- [`platform_config`](#platform_config) · [`announcements`](#announcements) · [`ip_blocklist`](#ip_blocklist) · [`contact_submissions`](#contact_submissions) · [`audit_log`](#audit_log)
+
+**AnalytIQ Mobile (the student app)** -- [`student_profiles`](#student_profiles) · [`student_courses`](#student_courses) · [`student_sources`](#student_sources) · [`student_source_pages`](#student_source_pages) · [`student_jobs`](#student_jobs) · [`student_ai_logs`](#student_ai_logs) · [`student_cards`](#student_cards) · [`student_card_state`](#student_card_state) · [`student_card_reviews`](#student_card_reviews) · [`student_exercises`](#student_exercises) · [`student_solutions`](#student_solutions) · [`student_attempts`](#student_attempts) · [`student_usage_daily`](#student_usage_daily)
 
 **Infrastructure** -- [`schema_migrations`](#schema_migrations)
 
@@ -734,6 +736,313 @@ FERPA mutation log, written by `core/audit.py` inside the same transaction as th
 
 - Index `idx_audit_log_created_at`: `audit_log (created_at DESC)`
 - Index `idx_audit_log_user_id`: `audit_log (user_id)`
+
+## AnalytIQ Mobile (the student app)
+
+### `student_profiles`
+
+One row per student using the mobile app (AnalytIQ Mobile, spec §9). Separate from `user_profiles` because it holds app settings -- `daily_goal`, `notify_hour` -- rather than identity, and because the mobile product is deliberately independent of the professor platform's tables.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `display_name` | `VARCHAR(255)` | yes |  |  |
+| `school` | `VARCHAR(255)` | yes |  |  |
+| `daily_goal` | `INTEGER` | no | `20` |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+
+- Unique: `UNIQUE (user_id)`
+- Index `idx_student_profiles_user`: `student_profiles (user_id)`
+
+### `student_courses`
+
+A student's own grouping of their scans. Theirs alone: no professor, no enrolment, no relation to `classes`. `student_sources.course_id` is nullable, so an uncategorised scan is the normal case rather than an error.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `name` | `VARCHAR(255)` | no |  |  |
+| `color` | `VARCHAR(32)` | yes |  |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+
+- Index `idx_student_courses_user`: `student_courses (user_id)`
+
+### `student_sources`
+
+One scan. `mode` is `page` (slides or notes, which become a deck) or `problem` (one question, which gets a solution). `status` moves uploaded → extracting → generating | solving → ready, or to failed; the CHECK constraint and `core.student_db.SOURCE_STATUSES` are kept in step by an integration test, after `solving` once shipped without being in the constraint and made solve mode a 500.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `course_id` | `VARCHAR(255)` | yes |  | FK&rarr;`student_courses.id` SET NULL |
+| `title` | `VARCHAR(500)` | yes |  |  |
+| `mode` | `VARCHAR(20)` | no | `'page'` |  |
+| `kind` | `VARCHAR(20)` | no | `'photos'` |  |
+| `status` | `VARCHAR(20)` | no | `'uploaded'` |  |
+| `page_count` | `INTEGER` | no | `0` |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+
+- Check: `CHECK (((kind)::text = ANY ((ARRAY['photos'::character varying, 'pdf'::character varying, 'text'::character varying])::text[])))`
+- Check: `CHECK (((mode)::text = ANY ((ARRAY['page'::character varying, 'problem'::character varying])::text[])))`
+- Check: `CHECK (((status)::text = ANY ((ARRAY['uploaded'::character varying, 'extracting'::character varying, 'generating'::character varying, 'solving'::character varying, 'ready'::character varying, 'failed'::character varying])::text[])))`
+- Index `idx_student_sources_course`: `student_sources (course_id)`
+- Index `idx_student_sources_status`: `student_sources (status)`
+- Index `idx_student_sources_user`: `student_sources (user_id)`
+
+### `student_source_pages`
+
+One page of a scan, with what was read off it. `image_hash` is the fingerprint behind spec §5.6's "the same page is never processed twice" -- unique per user rather than globally, because two students may scan the same textbook page and one's corrections must not reach the other. `user_edited` marks text the student fixed by hand, which regeneration preserves.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `source_id` | `VARCHAR(255)` | no |  | FK&rarr;`student_sources.id` CASCADE |
+| `page_no` | `INTEGER` | no |  |  |
+| `storage_path` | `TEXT` | yes |  |  |
+| `image_hash` | `VARCHAR(64)` | yes |  |  |
+| `extracted_text` | `TEXT` | yes |  |  |
+| `headings` | `JSONB` | yes |  |  |
+| `formulas` | `JSONB` | yes |  |  |
+| `tables` | `JSONB` | yes |  |  |
+| `diagram_notes` | `TEXT` | yes |  |  |
+| `confidence` | `NUMERIC(4,3)` | yes |  |  |
+| `user_edited` | `BOOLEAN` | no | `false` |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+
+- Unique: `UNIQUE (source_id, page_no)`
+- Index `idx_student_pages_hash`: `student_source_pages (user_id, image_hash)`
+- Index `idx_student_pages_source`: `student_source_pages (source_id, page_no)`
+- Index `idx_student_pages_user`: `student_source_pages (user_id)`
+
+### `student_jobs`
+
+One background job: `extract`, `generate` or `solve`. Carries the progress the app polls and the token totals that set the daily page limit (D-007). `provider` and `model` record the model that *finished* the job, so a job that fell back shows only the fallback -- `student_ai_logs` has the per-call detail.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `source_id` | `VARCHAR(255)` | yes |  | FK&rarr;`student_sources.id` CASCADE |
+| `type` | `VARCHAR(20)` | no |  |  |
+| `status` | `VARCHAR(20)` | no | `'queued'` |  |
+| `provider` | `VARCHAR(50)` | yes |  |  |
+| `model` | `VARCHAR(100)` | yes |  |  |
+| `tokens_in` | `INTEGER` | yes |  |  |
+| `tokens_out` | `INTEGER` | yes |  |  |
+| `error` | `TEXT` | yes |  |  |
+| `celery_task_id` | `VARCHAR(255)` | yes |  |  |
+| `started_at` | `TIMESTAMP` | yes |  |  |
+| `finished_at` | `TIMESTAMP` | yes |  |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `items_generated` | `INTEGER` | no | `0` |  |
+| `items_rejected` | `INTEGER` | no | `0` |  |
+| `rejected_samples` | `JSONB` | yes |  |  |
+| `page_ids` | `JSONB` | yes |  |  |
+
+- Check: `CHECK (((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying, 'done'::character varying, 'failed'::character varying])::text[])))`
+- Check: `CHECK (((type)::text = ANY ((ARRAY['extract'::character varying, 'generate'::character varying, 'solve'::character varying])::text[])))`
+- Index `idx_student_jobs_source`: `student_jobs (source_id)`
+- Index `idx_student_jobs_source_type`: `student_jobs (source_id, type, created_at DESC)`
+- Index `idx_student_jobs_status`: `student_jobs (status)`
+- Index `idx_student_jobs_user`: `student_jobs (user_id)`
+
+### `student_ai_logs`
+
+One row per provider call: which model answered, how long it took, which prompt version produced it. Deliberately carries no token counts; `student_jobs` totals those per job and two sources for one number would disagree. Written by `workers.student_tasks._log_ai_call`, which never raises -- a missing log line must not fail a scan that already succeeded.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `job_id` | `VARCHAR(255)` | yes |  | FK&rarr;`student_jobs.id` CASCADE |
+| `prompt_version` | `VARCHAR(20)` | yes |  |  |
+| `provider` | `VARCHAR(50)` | yes |  |  |
+| `model` | `VARCHAR(100)` | yes |  |  |
+| `latency_ms` | `INTEGER` | yes |  |  |
+| `response` | `TEXT` | yes |  |  |
+| `error` | `TEXT` | yes |  |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+
+- Index `idx_student_ai_logs_job`: `student_ai_logs (job_id)`
+- Index `idx_student_ai_logs_user`: `student_ai_logs (user_id)`
+
+### `student_cards`
+
+A flashcard, `basic` or `cloze`. `source_quote` is not decoration: the Phase 3 contract is that a card is kept only if that sentence appears verbatim in the student's own page (`services/student/validate.py`), and a cloze card's front and back are *constructed* from the quote rather than trusted from the model.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `course_id` | `VARCHAR(255)` | yes |  | FK&rarr;`student_courses.id` SET NULL |
+| `source_id` | `VARCHAR(255)` | yes |  | FK&rarr;`student_sources.id` CASCADE |
+| `source_page_id` | `VARCHAR(255)` | yes |  | FK&rarr;`student_source_pages.id` SET NULL |
+| `type` | `VARCHAR(20)` | no | `'basic'` |  |
+| `front` | `TEXT` | no |  |  |
+| `back` | `TEXT` | no |  |  |
+| `source_quote` | `TEXT` | no |  |  |
+| `status` | `VARCHAR(20)` | no | `'active'` |  |
+| `user_edited` | `BOOLEAN` | no | `false` |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+
+- Check: `CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'suspended'::character varying, 'deleted'::character varying])::text[])))`
+- Check: `CHECK (((type)::text = ANY ((ARRAY['basic'::character varying, 'cloze'::character varying])::text[])))`
+- Index `idx_student_cards_course`: `student_cards (course_id, status)`
+- Index `idx_student_cards_source`: `student_cards (source_id)`
+- Index `idx_student_cards_user`: `student_cards (user_id)`
+- Index `idx_student_cards_user_status`: `student_cards (user_id, status)`
+
+### `student_card_state`
+
+FSRS scheduling state, one row per card. `stability`, `difficulty`, `reps`, `lapses` and `state` come from the spec's table; `step` and `last_reviewed_at` were added in migration 019 because without them a learning card restarts its steps on every review and intervals are wrong after any gap.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `card_id` | `VARCHAR(255)` | no |  | FK&rarr;`student_cards.id` CASCADE |
+| `due_at` | `TIMESTAMP` | no | `CURRENT_TIMESTAMP` |  |
+| `stability` | `FLOAT` | yes |  |  |
+| `difficulty` | `FLOAT` | yes |  |  |
+| `reps` | `INTEGER` | no | `0` |  |
+| `lapses` | `INTEGER` | no | `0` |  |
+| `state` | `VARCHAR(20)` | no | `'new'` |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `step` | `INTEGER` | yes |  |  |
+| `last_reviewed_at` | `TIMESTAMP` | yes |  |  |
+
+- Unique: `UNIQUE (card_id)`
+- Check: `CHECK (((state)::text = ANY ((ARRAY['new'::character varying, 'learning'::character varying, 'review'::character varying, 'relearning'::character varying])::text[])))`
+- Index `idx_student_card_state_due`: `student_card_state (user_id, due_at)`
+
+### `student_card_reviews`
+
+Every rating a student has given a card, kept as history rather than folded into `student_card_state`, so the schedule can be recomputed if the algorithm changes and so a streak is a fact rather than a counter.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `card_id` | `VARCHAR(255)` | no |  | FK&rarr;`student_cards.id` CASCADE |
+| `rating` | `SMALLINT` | no |  |  |
+| `reviewed_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `elapsed_days` | `FLOAT` | yes |  |  |
+| `scheduled_days` | `FLOAT` | yes |  |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+
+- Check: `CHECK (((rating >= 1) AND (rating <= 4)))`
+- Index `idx_student_card_reviews_card`: `student_card_reviews (card_id, reviewed_at)`
+- Index `idx_student_card_reviews_user`: `student_card_reviews (user_id, reviewed_at)`
+
+### `student_exercises`
+
+A practice question: `mcq`, `numeric` or `short`. MCQ and numeric are graded in code with no model call. `rubric_points` (migration 021) is the marking list a short answer is scored against, one checkable claim per entry; `rubric` is the same thing rendered for display and is what every exercise generated before Phase 4c has, which `services/student/rubric.py` splits at read time.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `course_id` | `VARCHAR(255)` | yes |  | FK&rarr;`student_courses.id` SET NULL |
+| `source_id` | `VARCHAR(255)` | yes |  | FK&rarr;`student_sources.id` CASCADE |
+| `source_page_id` | `VARCHAR(255)` | yes |  | FK&rarr;`student_source_pages.id` SET NULL |
+| `parent_exercise_id` | `VARCHAR(255)` | yes |  | FK&rarr;`student_exercises.id` CASCADE |
+| `type` | `VARCHAR(20)` | no |  |  |
+| `prompt` | `TEXT` | no |  |  |
+| `options` | `JSONB` | yes |  |  |
+| `correct_answer` | `TEXT` | yes |  |  |
+| `tolerance` | `FLOAT` | yes |  |  |
+| `rubric` | `TEXT` | yes |  |  |
+| `explanation` | `TEXT` | yes |  |  |
+| `source_quote` | `TEXT` | no |  |  |
+| `status` | `VARCHAR(20)` | no | `'active'` |  |
+| `user_edited` | `BOOLEAN` | no | `false` |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `rubric_points` | `JSONB` | yes |  |  |
+
+- Check: `CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'suspended'::character varying, 'deleted'::character varying])::text[])))`
+- Check: `CHECK (((type)::text = ANY ((ARRAY['mcq'::character varying, 'short'::character varying, 'numeric'::character varying])::text[])))`
+- Index `idx_student_exercises_parent`: `student_exercises (parent_exercise_id)`
+- Index `idx_student_exercises_source`: `student_exercises (source_id)`
+- Index `idx_student_exercises_user`: `student_exercises (user_id)`
+
+### `student_solutions`
+
+A worked solution to a photographed problem (spec §8.5). `steps` holds each step with the value **code** computed for it; `ai_answer` is what the model claimed and `computed_answer` is what SymPy worked out, kept apart so a disagreement is a fact in the database (`mismatch_logged`) rather than resolved silently. `verified` is true only when every step evaluated; `unverified_reason` names the step that defeated the engine.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `source_id` | `VARCHAR(255)` | no |  | FK&rarr;`student_sources.id` CASCADE |
+| `problem_latex` | `TEXT` | yes |  |  |
+| `steps` | `JSONB` | yes |  |  |
+| `computed_answer` | `TEXT` | yes |  |  |
+| `ai_answer` | `TEXT` | yes |  |  |
+| `verified` | `BOOLEAN` | no | `false` |  |
+| `method` | `VARCHAR(100)` | yes |  |  |
+| `mismatch_logged` | `BOOLEAN` | no | `false` |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `steps_total` | `INTEGER` | no | `0` |  |
+| `steps_verified` | `INTEGER` | no | `0` |  |
+| `unverified_reason` | `TEXT` | yes |  |  |
+
+- Index `idx_student_solutions_source`: `student_solutions (source_id)`
+- Index `idx_student_solutions_user`: `student_solutions (user_id)`
+- Index `idx_student_solutions_user_created`: `student_solutions (user_id, created_at DESC)`
+
+### `student_attempts`
+
+One answer to one exercise. `graded_by` is `code` or `ai`. `criteria` (migration 021) is the per-rubric-point outcome of a short answer, each earned point carrying the span of the student's *own* words that earned it -- a point the marker claimed but could not quote does not count. `graded_at` is separate from `created_at` because an attempt saved unmarked can be marked later.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `exercise_id` | `VARCHAR(255)` | no |  | FK&rarr;`student_exercises.id` CASCADE |
+| `answer` | `TEXT` | yes |  |  |
+| `score` | `NUMERIC(4,3)` | yes |  |  |
+| `feedback` | `TEXT` | yes |  |  |
+| `graded_by` | `VARCHAR(10)` | yes |  |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `criteria` | `JSONB` | yes |  |  |
+| `graded_at` | `TIMESTAMP` | yes |  |  |
+
+- Check: `CHECK (((graded_by IS NULL) OR ((graded_by)::text = ANY ((ARRAY['code'::character varying, 'ai'::character varying])::text[]))))`
+- Check: `CHECK (((score IS NULL) OR ((score >= (0)::numeric) AND (score <= (1)::numeric))))`
+- Index `idx_student_attempts_exercise`: `student_attempts (exercise_id)`
+- Index `idx_student_attempts_ungraded`: `student_attempts (user_id, created_at) WHERE (score IS NULL)`
+- Index `idx_student_attempts_user`: `student_attempts (user_id, created_at)`
+
+### `student_usage_daily`
+
+The cost control (spec §5.6, D-007, D-034). `pages_scanned` meters extraction against the daily page limit; `answers_graded` meters short-answer marking against its own separate cap, because marking costs per interaction rather than per page and the two should not compete for one budget.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `date` | `DATE` | no | `CURRENT_DATE` |  |
+| `pages_scanned` | `INTEGER` | no | `0` |  |
+| `items_generated` | `INTEGER` | no | `0` |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `answers_graded` | `INTEGER` | no | `0` |  |
+
+- Unique: `UNIQUE (user_id, date)`
+- Index `idx_student_usage_user_date`: `student_usage_daily (user_id, date)`
 
 ## Infrastructure
 

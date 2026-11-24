@@ -411,6 +411,89 @@ NOTES = {
         "mutation it describes, so a rolled-back operation leaves no audit row. `user_id` is "
         "unconstrained TEXT so a record outlives the actor it names."
     ),
+    "student_profiles": (
+        "One row per student using the mobile app (AnalytIQ Mobile, spec \u00a79). Separate "
+        "from `user_profiles` because it holds app settings -- `daily_goal`, "
+        "`notify_hour` -- rather than identity, and because the mobile product is "
+        "deliberately independent of the professor platform's tables."
+    ),
+    "student_courses": (
+        "A student's own grouping of their scans. Theirs alone: no professor, no "
+        "enrolment, no relation to `classes`. `student_sources.course_id` is nullable, "
+        "so an uncategorised scan is the normal case rather than an error."
+    ),
+    "student_sources": (
+        "One scan. `mode` is `page` (slides or notes, which become a deck) or `problem` "
+        "(one question, which gets a solution). `status` moves uploaded \u2192 extracting "
+        "\u2192 generating | solving \u2192 ready, or to failed; the CHECK constraint and "
+        "`core.student_db.SOURCE_STATUSES` are kept in step by an integration test, after "
+        "`solving` once shipped without being in the constraint and made solve mode a 500."
+    ),
+    "student_source_pages": (
+        "One page of a scan, with what was read off it. `image_hash` is the fingerprint "
+        "behind spec \u00a75.6's \"the same page is never processed twice\" -- unique per "
+        "user rather than globally, because two students may scan the same textbook page "
+        "and one's corrections must not reach the other. `user_edited` marks text the "
+        "student fixed by hand, which regeneration preserves."
+    ),
+    "student_jobs": (
+        "One background job: `extract`, `generate` or `solve`. Carries the progress the "
+        "app polls and the token totals that set the daily page limit (D-007). "
+        "`provider` and `model` record the model that *finished* the job, so a job that "
+        "fell back shows only the fallback -- `student_ai_logs` has the per-call detail."
+    ),
+    "student_ai_logs": (
+        "One row per provider call: which model answered, how long it took, which prompt "
+        "version produced it. Deliberately carries no token counts; `student_jobs` totals "
+        "those per job and two sources for one number would disagree. Written by "
+        "`workers.student_tasks._log_ai_call`, which never raises -- a missing log line "
+        "must not fail a scan that already succeeded."
+    ),
+    "student_cards": (
+        "A flashcard, `basic` or `cloze`. `source_quote` is not decoration: the Phase 3 "
+        "contract is that a card is kept only if that sentence appears verbatim in the "
+        "student's own page (`services/student/validate.py`), and a cloze card's front "
+        "and back are *constructed* from the quote rather than trusted from the model."
+    ),
+    "student_card_state": (
+        "FSRS scheduling state, one row per card. `stability`, `difficulty`, `reps`, "
+        "`lapses` and `state` come from the spec's table; `step` and `last_reviewed_at` "
+        "were added in migration 019 because without them a learning card restarts its "
+        "steps on every review and intervals are wrong after any gap."
+    ),
+    "student_card_reviews": (
+        "Every rating a student has given a card, kept as history rather than folded "
+        "into `student_card_state`, so the schedule can be recomputed if the algorithm "
+        "changes and so a streak is a fact rather than a counter."
+    ),
+    "student_exercises": (
+        "A practice question: `mcq`, `numeric` or `short`. MCQ and numeric are graded in "
+        "code with no model call. `rubric_points` (migration 021) is the marking list a "
+        "short answer is scored against, one checkable claim per entry; `rubric` is the "
+        "same thing rendered for display and is what every exercise generated before "
+        "Phase 4c has, which `services/student/rubric.py` splits at read time."
+    ),
+    "student_solutions": (
+        "A worked solution to a photographed problem (spec \u00a78.5). `steps` holds each "
+        "step with the value **code** computed for it; `ai_answer` is what the model "
+        "claimed and `computed_answer` is what SymPy worked out, kept apart so a "
+        "disagreement is a fact in the database (`mismatch_logged`) rather than resolved "
+        "silently. `verified` is true only when every step evaluated; `unverified_reason` "
+        "names the step that defeated the engine."
+    ),
+    "student_attempts": (
+        "One answer to one exercise. `graded_by` is `code` or `ai`. `criteria` "
+        "(migration 021) is the per-rubric-point outcome of a short answer, each earned "
+        "point carrying the span of the student's *own* words that earned it -- a point "
+        "the marker claimed but could not quote does not count. `graded_at` is separate "
+        "from `created_at` because an attempt saved unmarked can be marked later."
+    ),
+    "student_usage_daily": (
+        "The cost control (spec \u00a75.6, D-007, D-034). `pages_scanned` meters extraction "
+        "against the daily page limit; `answers_graded` meters short-answer marking "
+        "against its own separate cap, because marking costs per interaction rather than "
+        "per page and the two should not compete for one budget."
+    ),
     "schema_migrations": (
         "Which migration files have been applied, one row per filename. Created and managed "
         "exclusively by `db_migrate.py`."
@@ -445,6 +528,24 @@ SECTIONS = [
     (
         "Platform administration",
         ["platform_config", "announcements", "ip_blocklist", "contact_submissions", "audit_log"],
+    ),
+    (
+        "AnalytIQ Mobile (the student app)",
+        [
+            "student_profiles",
+            "student_courses",
+            "student_sources",
+            "student_source_pages",
+            "student_jobs",
+            "student_ai_logs",
+            "student_cards",
+            "student_card_state",
+            "student_card_reviews",
+            "student_exercises",
+            "student_solutions",
+            "student_attempts",
+            "student_usage_daily",
+        ],
     ),
     ("Infrastructure", ["schema_migrations"]),
 ]

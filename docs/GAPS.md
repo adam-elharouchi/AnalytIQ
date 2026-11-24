@@ -92,7 +92,7 @@ unmarked answers with a "mark this" button.
 
 ## Severity 2 — works, but contradicts a decision we wrote down
 
-### G-3. `solve_problem` is not routed to the student queue
+### G-3. `solve_problem` is not routed to the student queue — **FIXED 2026-11-24**
 
 `workers/celery_app.py` routes `extract_source` and `generate_source` to
 `student_extract`, with a comment citing D-007: student work must not sit
@@ -106,7 +106,7 @@ solve.
 
 **Fix:** one line in `task_routes`.
 
-### G-4. `student_ai_logs` is a dead table
+### G-4. `student_ai_logs` is a dead table — **FIXED 2026-11-24**
 
 Created in migration 016, given an RLS policy in 017, asserted in the isolation
 test — and **nothing in the application ever writes to it**. Verified by
@@ -123,7 +123,7 @@ get nothing.
 **Fix:** either write to it from `call_with_fallback`, or drop it and say in
 DECISIONS that job-level totals were enough.
 
-### G-5. Write endpoints that spend money have no rate limit
+### G-5. Write endpoints that spend money have no rate limit — **FIXED 2026-11-24**
 
 Ten student write routes carry no `@rate_limit`. Most are cheap. One is not:
 
@@ -142,7 +142,7 @@ AI-spending student route (`/extract`, `/generate`, `/solve`, `/mark`) has one.
 
 ## Severity 3 — observability and docs
 
-### G-6. A failed migration at boot is a log line nobody reads
+### G-6. A failed migration at boot is a log line nobody reads — **FIXED 2026-11-24**
 
 `core/factory.py::run_migrations` wraps the whole run in
 `except Exception: logger.warning(...)`. I saw it fire in this very session:
@@ -164,7 +164,7 @@ deploy step exists. It exists.
 **Fix:** set `RUN_MIGRATIONS_ON_BOOT=false` in render.yaml, and consider
 reporting pending migrations from `/api/health` — nothing does today.
 
-### G-7. The student schema is absent from the schema reference
+### G-7. The student schema is absent from the schema reference — **FIXED 2026-11-24**
 
 `docs/DATABASE_SCHEMA.md` documents 45 tables. **None of the 13 `student_*`
 tables are among them** — its only matches for "student_" are
@@ -197,7 +197,7 @@ description on GitHub also still describes only the professor product.
 
 ## Severity 4 — test and structure debt
 
-### G-11. `workers/student_tasks.py` is 59% covered
+### G-11. `workers/student_tasks.py` is 59% covered — **FIXED 2026-11-24 (59% \u2192 78%)**
 
 The least-covered module in the student stack, and the one that spends money.
 Uncovered: most of `generate_source` (lines ~430–544) and much of
