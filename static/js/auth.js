@@ -209,12 +209,12 @@ const authManager = new AuthManager();
 function homeForCurrentUser() {
   try {
     var stored = JSON.parse(localStorage.getItem('currentUser') || '{}');
-    return stored.role === 'student' ? '/student/home' : '/home';
+    return stored.role === 'student' ? '/' : '/professor';
   } catch (e) {
     // A corrupt localStorage entry should not strand someone on a blank
     // page; the professor home is the safe default because it is what
     // every account used to get.
-    return '/home';
+    return '/professor';
   }
 }
 

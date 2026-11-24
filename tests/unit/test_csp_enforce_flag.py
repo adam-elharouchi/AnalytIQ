@@ -46,7 +46,8 @@ class TestCspEnforceOn:
 
     def test_enforced_nonce_matches_the_rendered_page(self, client, monkeypatch):
         monkeypatch.setattr(config, "CSP_ENFORCE", True)
-        resp = client.get("/")
+        # /professor rather than / — see the note in test_csp_nonce.py.
+        resp = client.get("/professor")
         enforced = resp.headers.get("Content-Security-Policy", "")
         m = re.search(r"script-src 'self' 'nonce-([^']+)'", enforced)
         assert m, enforced

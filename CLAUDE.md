@@ -9,14 +9,30 @@ Two products in one Flask application.
 
 **The professor platform** — the original AnalytIQ. Course content, AI
 exercise generation, grading, LTI/Canvas, multi-tenant SSO, superadmin.
-Lives at `/home` and the routes under it. It is **frozen**: it has real
-users and it is not what we are building.
+Lives at **`/professor`**. It is **frozen**: it has real users and it is
+not what we are building.
 
 **AnalytIQ Mobile** — a student app being built on the same codebase.
 Students photograph slides and notes; they get flashcards, practice
 questions and step-by-step solutions traced back to the page they came
-from. Lives at `/student/*`, built in numbered phases (1 through 6 are
-done). The spec PDF is not in this repository — Adam supplies it.
+from. Lives at **`/`** and `/student/*`, built in numbered phases (1
+through 6 are done). The spec PDF is not in this repository — Adam
+supplies it.
+
+### The URL structure (D-045)
+
+| URL | Serves |
+|---|---|
+| `/` | the student app |
+| `/home` | 301 → `/professor` (old bookmarks) |
+| `/professor` | the professor platform |
+| `/student/home` | 301 → `/` (old manifest `start_url`) |
+
+Both redirects are load-bearing: `/home` is in professors' bookmarks and
+`/student/home` is the `start_url` of every phone that installed the app
+before 2026-11-24. The manifest's `id` is still `/student/home` on
+purpose — moving it would offer those phones a duplicate app rather than
+an update.
 
 ## Two rules that do not bend
 
@@ -82,6 +98,13 @@ same shape: local and CI differ.
   locally only because bandit depends on it; CI installs bandit in a
   separate job and the import failed.
   `tests/unit/test_declared_dependencies.py` guards this now.
+- **flake8 can be red locally and green in CI on the same code**, and
+  this one is not your fault. PEP 701 made f-strings tokenizable in
+  Python 3.12, so on 3.13 the linter sees inside `f"{d.get('a','')}"`
+  and reports E231; on CI's 3.11 it cannot. `blueprints/content_import.py`
+  has four of these today. Before "fixing" a lint error in a file your
+  change never touched, check whether it is one of these. They will
+  become real the day CI moves to 3.12.
 - **A fresh container has no usable Postgres role**, so tests that need
   a real database fail with `password authentication failed for user
   "test"`. Fix:
@@ -153,11 +176,13 @@ branch from the latest `main` rather than building on merged history.
 
 Do not decide these unilaterally; they are product calls.
 
-- **Three URLs, three "homes".** `myanalytiq.com` is the professor
-  marketing page, `/home` is the professor platform, `/student/home` is
-  the app. `homeForCurrentUser()` sends any non-student account to
-  `/home`, so Adam's own account lands on the desktop platform on a
-  phone. See D-038 and D-044.
+- **Where sign-in sends a non-student account.** D-045 fixed the
+  addresses, but `homeForCurrentUser()` still routes by role (D-038), so
+  signing in with Adam's own account lands on `/professor` rather than
+  the app. He can reach the app by opening `/`, which has no role check —
+  it is one extra step, not a wall. Worth asking him before changing,
+  since professors signing in to the student app would be the other
+  half of the same problem.
 - **App Store publication.** The goal is a real iOS app. The PWA is
   installable; Capacitor would wrap it, but building and signing need a
   Mac and an Apple Developer account. Not started.

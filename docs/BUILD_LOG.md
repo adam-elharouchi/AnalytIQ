@@ -1080,3 +1080,53 @@ real database and lives in `tests/unit/`. CI supplies one via
 container until local Postgres has a usable role.
 
 **Tests: 1667 passed, 12 skipped, 0 failed.**
+
+---
+
+## 2026-11-24 — One product, one address
+
+Adam set the URL structure he wanted, then changed it mid-decision: the
+marketing page he had planned to move to `/home` should just be deleted,
+"because of the switch in goal and product/service."
+
+**Before:** `/` marketing · `/home` professor platform · `/student/home`
+the app.
+**After:** `/` the app · `/home` → `/professor` · `/professor` the
+platform · `/student/home` → `/`.
+
+**Smaller than it looked.** Only three references to `/home` existed in
+the whole repository, all in JavaScript, none in a template. And
+`/professor` already resolved — the catch-all falls through to
+`index.html` when no template matches the path. It is now a declared
+route, because that fallback changed to the student app and the platform
+would otherwise have lost its only address.
+
+**What `templates/landing.html` was hiding.** Deleting it broke two CSP
+tests that had been asserting the nonce plumbing against `/` — the
+landing page was the page they used because it had an inline script. The
+student shell loads only external scripts. Repointed at `/professor`,
+which inherits `templates/base.html` and still has one, so the property
+under test is unchanged.
+
+**A sixth local-vs-CI gap, running the other way.** flake8 reported four
+E231s in `blueprints/content_import.py`, a file this change never
+touched. They are real on Python 3.12+ and invisible on 3.11: PEP 701
+made f-strings tokenizable, so the linter can now see the missing space
+after a comma *inside* `f"{d.get('a','')}"`. Local is 3.13, CI is 3.11,
+so CI is green on code that fails here. Reproduced with a two-line file
+to be sure it was the Python version and not the config.
+
+Left alone — unrelated to this change, and pre-existing on `main` — but
+it will turn CI red the day the runner moves to 3.12. Recorded in
+`CLAUDE.md` so the next session recognises it instead of "fixing"
+unrelated files.
+
+**Tests.** `tests/unit/test_url_structure.py`, ten of them: each URL
+serves the right product, both redirects are permanent and land on the
+right page, `/professor` is a declared rule rather than a fallthrough,
+and a typo keeps you in the student app. Five fail with the routing
+reverted. Also a new test that the manifest's `id` did *not* move with
+its `start_url`, since moving it would offer a duplicate install rather
+than an update.
+
+**Tests: 1678 passed, 12 skipped, 0 failed.**

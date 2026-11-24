@@ -17,13 +17,18 @@ import re
 
 import pytest
 
+
 #: Pulled from the shared layout rather than hard-coded, so a tab added later
 #: is covered without anyone remembering to update this list.
 def _tabs_in_base():
     html = open("templates/student/_base.html", encoding="utf-8").read()
     nav = re.search(r"<nav[^>]*stu-tabs.*?</nav>", html, re.S)
     assert nav, "the student tab bar is gone from _base.html"
-    return re.findall(r'href="(/student/[^"]+)"', nav.group(0))
+    # Any in-app href, not just /student/*: the Home tab points at "/" since
+    # D-045 moved the student app to the root. Matching only /student/ would
+    # have dropped Home from TABS silently, which is the kind of quiet
+    # coverage loss this file exists to prevent.
+    return re.findall(r'href="(/[^"]*)"', nav.group(0))
 
 
 TABS = _tabs_in_base()
@@ -41,8 +46,8 @@ def test_every_tab_serves_the_student_shell(client, path):
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
     assert "stu-shell" in body, (
-        f"{path} returned 200 but not the student app — it fell through to the "
-        f"generic frontend route, which serves index.html for an unknown path"
+        f"{path} returned 200 but not the student app — it fell through to "
+        f"the generic frontend route"
     )
 
 
@@ -60,7 +65,10 @@ def test_every_student_template_is_reachable_and_is_a_student_page(client):
         if not name.endswith(".html") or name.startswith("_"):
             continue
         path = "/student/" + name[:-5]
-        resp = client.get(path)
+        # follow_redirects: /student/home is a permanent redirect to "/" since
+        # D-045. Reachability is what this asserts, and a 301 to the real page
+        # is reachable.
+        resp = client.get(path, follow_redirects=True)
         assert resp.status_code == 200, f"{path} -> {resp.status_code}"
         assert "stu-shell" in resp.get_data(as_text=True), f"{path} is not the student shell"
 
