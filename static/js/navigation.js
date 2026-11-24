@@ -90,12 +90,12 @@ document.addEventListener('DOMContentLoaded', function () {
 
   const navHTML = `
     <div class="nav-container" role="navigation" aria-label="Main navigation">
-      <a href="/home" class="nav-brand" aria-label="AnalytIQ home">
+      <a href="/professor" class="nav-brand" aria-label="AnalytIQ home">
         <span class="logo-analyt" aria-hidden="true">Analyt</span><span class="logo-iq" aria-hidden="true">IQ</span>
       </a>
       <button class="mobile-menu-toggle" aria-label="Open navigation menu" aria-expanded="false" aria-controls="navLinks">Menu</button>
       <ul class="nav-links" id="navLinks">
-        <li><a href="/home" ${currentPage === 'home' ? 'class="active"' : ''}>Home</a></li>
+        <li><a href="/professor" ${currentPage === 'home' ? 'class="active"' : ''}>Home</a></li>
         ${roleLinks}
         ${commonLinks}
         ${userMenu}

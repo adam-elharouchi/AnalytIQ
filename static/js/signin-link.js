@@ -77,7 +77,7 @@
       }
 
       show('Signed in', 'Taking you to your cards…', false);
-      window.location.href = user.role === 'student' ? '/student/home' : '/home';
+      window.location.href = user.role === 'student' ? '/' : '/professor';
     } catch (e) {
       show('Something went wrong', 'Check your connection and ask for a new link.', true);
     }

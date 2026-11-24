@@ -594,7 +594,33 @@ def register_frontend_routes(app) -> None:
 
     @app.route("/", methods=["GET"])
     def serve_index():
-        return render_template("landing.html")
+        """The root is the student app (D-045).
+
+        It used to be a marketing page for the professor platform. The
+        product is a student app now, so the URL people type and share is
+        the app itself rather than a pitch for something else.
+        """
+        return render_template("student/home.html")
+
+    @app.route("/home", methods=["GET"])
+    def serve_legacy_home():
+        """Where the professor platform used to live.
+
+        Kept as a permanent redirect rather than deleted: every professor
+        bookmark and every link written before this change points here, and
+        the platform itself is unchanged — only its address moved.
+        """
+        return redirect("/professor", 301)
+
+    @app.route("/professor", methods=["GET"])
+    def serve_professor():
+        """The professor platform, at an address that says what it is.
+
+        This resolved before this change too, but only by falling through
+        the catch-all below to index.html. Declaring it means the platform
+        no longer depends on an accident of routing order.
+        """
+        return render_template("index.html")
 
     @app.route("/<no_api_path:path>", methods=["GET"])
     def serve_frontend(path):
@@ -607,6 +633,12 @@ def register_frontend_routes(app) -> None:
             clean = safe[:-5] or "/"
             return redirect(f"/{clean}", 301)
 
+        # The student app's home moved to the root (D-045). This path is in
+        # the manifest of every phone that has already installed the app, so
+        # it has to keep working rather than 404.
+        if safe == "student/home":
+            return redirect("/", 301)
+
         # Jinja2 templates
         try:
             return render_template(f"{safe}.html")
@@ -618,7 +650,10 @@ def register_frontend_routes(app) -> None:
         if _os.path.isfile(full):
             return send_from_directory(_ROOT, safe)
 
-        return render_template("index.html")
+        # An unrecognised path lands in the student app, because that is what
+        # this product is. It used to land on the professor platform, which
+        # after this change would mean a typo took you to the other product.
+        return render_template("student/home.html")
 
 
 # ---------------------------------------------------------------------------

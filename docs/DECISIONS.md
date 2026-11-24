@@ -1066,3 +1066,69 @@ non-student account to `/home` (D-038). Installing now lands on the app
 wherever it was added from, but a signed-in professor-role account on a
 phone still arrives at the desktop platform. That is a product call, not a
 bug, and it is Adam's to make.
+
+---
+
+## D-045 — The root is the student app; the professor platform moves to /professor
+**Date:** 2026-11-24 · **Phase:** 5 (fix) · **Decided by:** Adam
+
+**Decided.**
+
+| URL | Serves |
+|---|---|
+| `/` | the student app |
+| `/home` | 301 → `/professor` |
+| `/professor` | the professor platform |
+| `/student/home` | 301 → `/` |
+
+`templates/landing.html` — the marketing page for the professor platform
+that used to sit at `/` — is **deleted**, not merely unrouted. Adam's
+words: "that page is now useless because of the switch in goal and
+product/service, delete it to stop the confusion."
+
+**Why.** Adam installed the app on his phone and could not find it. The
+root was a pitch for a product he is no longer selling, `/home` was the
+professor platform, and the thing he was looking for was three segments
+deep at `/student/home`. D-044 fixed the install; this fixes the
+addresses. The URL a person types, shares or installs is now the product.
+
+**Redirects rather than removals.** `/home` is in every professor's
+bookmarks and `/student/home` is the `start_url` in the manifest of every
+phone that installed the app before today. Both are permanent redirects,
+so nothing that already exists in the world breaks. This is also why
+Adam's original sketch — `/home` as the marketing page — was not built as
+drawn: with the marketing page deleted there was nothing to put there,
+and pointing it at `/professor` keeps the old bookmarks working instead
+of landing them somewhere unrelated.
+
+**The manifest's `id` deliberately did not move.** `start_url` is now `/`,
+but `id` stays `/student/home`. `id` is how a browser decides whether it
+already has this app installed; moving it would offer a duplicate rather
+than an update to anyone who installed the app before today. There is a
+test asserting it stays put, because changing it looks like tidying up.
+
+**`/professor` is now a declared route.** It resolved before this change
+too — but only because the catch-all in `register_frontend_routes` ends
+in `render_template("index.html")` and no `templates/professor.html`
+exists. That fallback now serves the student app, so without a real rule
+the professor platform would have had no address at all.
+
+**The catch-all's last resort changed** from the professor platform to
+the student app. A mistyped URL used to land on `index.html`, which after
+this change would take a student out of the app and into the other
+product.
+
+**What this cost.** Two CSP tests asserted that `/` contains an inline
+`<script nonce=...>` matching the header. The student shell loads only
+external scripts, so they now ask `/professor`, which inherits
+`templates/base.html` and still has one. The security property under test
+is unchanged; only the page exercising it moved.
+
+**Not touched:** `templates/marketing.html`, the institutional page served
+on `myanalytiq.org`. Different file, different domain, and the DNS switch
+is still parked.
+
+**Alternatives.** Keep `/` as marketing and accept that the app is three
+segments deep. Put the marketing page at `/home` as originally sketched.
+Serve marketing to logged-out visitors at `/` and the app to signed-in
+ones — offered, and declined in favour of deleting the page outright.

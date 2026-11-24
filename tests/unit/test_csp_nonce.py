@@ -23,8 +23,12 @@ class TestCspNoncePlumbing:
         assert nonce, f"no nonce in Report-Only header: {ro!r}"
 
     def test_rendered_inline_script_uses_the_same_nonce(self, client):
-        # The landing page has an inline <script>; its nonce must match the header.
-        resp = client.get("/")
+        # Asks a page that actually has an inline <script>: the professor
+        # platform, via templates/base.html. This used to ask "/", which was
+        # the marketing page until D-045 moved the student app there; the
+        # student shell loads only external scripts, so the assertion would
+        # have passed vacuously or failed for the wrong reason.
+        resp = client.get("/professor")
         nonce, _ = _nonce_from_header(resp)
         html = resp.get_data(as_text=True)
         assert f'<script nonce="{nonce}">' in html

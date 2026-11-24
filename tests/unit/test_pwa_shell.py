@@ -117,7 +117,17 @@ class TestServiceWorkerIsServedCorrectly:
 class TestManifest:
     def test_it_opens_the_student_app_not_the_professor_platform(self, manifest):
         """The whole reason the landing question mattered."""
-        assert manifest["start_url"] == "/student/home"
+        assert manifest["start_url"] == "/"
+
+    def test_the_manifest_id_did_not_move_with_the_start_url(self, manifest):
+        """Changing `id` would install a second app beside the first.
+
+        `id` is how a browser decides whether it already has this app. D-045
+        moved start_url from /student/home to /, and it is tempting to move
+        `id` with it — but anyone who installed the app before that would
+        then be offered a duplicate rather than an update.
+        """
+        assert manifest["id"] == "/student/home"
 
     def test_it_is_standalone(self, manifest):
         assert manifest["display"] == "standalone"
@@ -146,7 +156,7 @@ class TestManifest:
         assert resp.status_code == 200
 
     def test_the_student_pages_link_it(self, client):
-        body = client.get("/student/home").get_data(as_text=True)
+        body = client.get("/student/scan").get_data(as_text=True)
         assert 'rel="manifest"' in body
         assert "apple-touch-icon" in body
 

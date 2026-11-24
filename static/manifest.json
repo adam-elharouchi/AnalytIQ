@@ -3,7 +3,7 @@
   "short_name": "AnalytIQ",
   "description": "Photograph your slides and notes. Get flashcards, practice questions and verified step-by-step solutions, traced back to the page they came from.",
   "id": "/student/home",
-  "start_url": "/student/home",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
