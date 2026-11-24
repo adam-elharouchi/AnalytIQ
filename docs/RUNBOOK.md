@@ -197,9 +197,16 @@ This is the low-effort route and it puts recovery in the same place as the data.
 monthly bill; the question is whether the tier that includes PITR is worth it before there
 is revenue.
 
-**b. Scheduled `pg_dump` to external storage — WRITTEN 2026-08-13, NOT YET OPERATIONAL.**
-`scripts/backup_db.sh` dumps, encrypts (AES-256-CBC/PBKDF2), verifies, and sweeps on a
-retention window, and `deployment/com.analytiq.dbbackup.plist` schedules it for 12:30 daily.
+**b. Scheduled `pg_dump` to external storage — REMOVED 2026-11-24.**
+`scripts/backup_db.sh`, `scripts/daily_cycle.sh`, `scripts/send_digest.py` and both launchd
+plists under `deployment/` were deleted at the owner's request, together with
+`~/AnalytIQ-backups/` and the three dumps it held. The job had produced no successful backup
+since 2026-08-19 and was not loaded. Recover any of it from git history if this route is
+revived.
+
+**Consequence: there is currently no backup of this database at all.** Route (a) above is the
+only remaining option, and the recovery point objective is total loss. What follows describes
+the removed mechanism, kept for the reasoning only:
 Neither is running. The launchd job has not been installed, `BACKUP_PASSPHRASE` is not set in
 `~/.analytiq_env`, and no backup has ever been produced — `~/AnalytIQ-backups/` holds one log
 whose only two lines are the script correctly refusing to write an unencrypted dump. **Until
