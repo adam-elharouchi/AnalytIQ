@@ -192,6 +192,32 @@ class AuthManager {
 const authManager = new AuthManager();
 
 // Handle sign in
+
+/**
+ * Where a signed-in account belongs.
+ *
+ * Students land in the mobile student app, not on the professor platform.
+ * Until Phase 5 everyone went to /home regardless of role, so a student
+ * signing up for a phone app arrived at a desktop page built for marking
+ * other people's work, and reached the thing they came for only by finding
+ * a card in a navigation grid (D-027). The professor platform is unchanged
+ * and still at /home for the accounts it is for.
+ *
+ * Reads the role from the stored user rather than taking an argument, so
+ * every call site cannot disagree about it.
+ */
+function homeForCurrentUser() {
+  try {
+    var stored = JSON.parse(localStorage.getItem('currentUser') || '{}');
+    return stored.role === 'student' ? '/student/home' : '/home';
+  } catch (e) {
+    // A corrupt localStorage entry should not strand someone on a blank
+    // page; the professor home is the safe default because it is what
+    // every account used to get.
+    return '/home';
+  }
+}
+
 async function handleSignIn(event) {
   event.preventDefault();
   const email = document.getElementById('signinEmail').value;
@@ -213,7 +239,7 @@ async function handleSignIn(event) {
       return;
     }
     // Always redirect to home page
-    window.location.href = '/home';
+    window.location.href = homeForCurrentUser();
   } catch (error) {
     errorDiv.textContent = error.message;
     errorDiv.style.display = 'block';
@@ -275,7 +301,7 @@ async function handleSignUp(event) {
     }
 
     // Normal path — redirect to home page
-    window.location.href = '/home';
+    window.location.href = homeForCurrentUser();
   } catch (error) {
     errorDiv.textContent = error.message;
     errorDiv.style.display = 'block';
@@ -439,7 +465,7 @@ async function handleSSOTokenParam() {
         role: payload.role || 'student',
       });
     } catch (_) { /* token stored; user record best-effort */ }
-    window.location.href = '/home';
+    window.location.href = homeForCurrentUser();
   } catch (_) {
     showSsoError('SSO sign-in failed. Please try again.');
   }
@@ -458,7 +484,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
   // If already authenticated and on login page, redirect to home
   if (authManager.isAuthenticated() && window.location.pathname.includes('/login')) {
-    window.location.href = '/home';
+    window.location.href = homeForCurrentUser();
     return;
   }
 

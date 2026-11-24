@@ -343,7 +343,16 @@ def register_request_hooks(app) -> None:
                         ".woff2",
                     )
                 )
-                if is_asset:
+                # The service worker is the exception that matters. It is a
+                # .js file, so it matched is_asset and was being handed a
+                # 24-hour cache — which would mean a bad worker could not be
+                # replaced for a day, turning one bad deploy into a permanent
+                # one for everybody who had already loaded it. Its own route
+                # sets no-store; this is what was overriding it.
+                if request.path == "/sw.js":
+                    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+                    response.headers["Pragma"] = "no-cache"
+                elif is_asset:
                     response.headers["Cache-Control"] = "public, max-age=86400"
                 else:
                     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -560,6 +569,26 @@ def register_frontend_routes(app) -> None:
         resp = jsonify({"csrfToken": token})
         resp.headers["Cache-Control"] = "no-store"
         return resp
+
+    @app.route("/sw.js", methods=["GET"])
+    def serve_service_worker():
+        """Serve the service worker from the root path.
+
+        Scope is the reason this route exists. A worker fetched from
+        /static/sw.js may only control /static/ — it would never see a
+        navigation to /student/home, which is the entire point of having
+        one. Serving the same file from / gives it scope over the whole
+        origin without needing a Service-Worker-Allowed header.
+
+        no-store on purpose: a cached service worker is a worker that
+        cannot be replaced, which turns a bad deploy into a permanent one.
+        """
+        response = send_from_directory(
+            _os.path.join(_ROOT, "static"), "sw.js", mimetype="application/javascript"
+        )
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        response.headers["Service-Worker-Allowed"] = "/"
+        return response
 
     @app.route("/", methods=["GET"])
     def serve_index():

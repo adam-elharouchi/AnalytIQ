@@ -36,12 +36,15 @@ class TestValidateConfig:
         with patch.dict(os.environ, {"DATABASE_URL": "postgres://localhost/test"}, clear=True):
             with patch("config.FEATURE_AI_EXERCISES", False):
                 with patch("config.FEATURE_EMAIL_NOTIFICATIONS", True):
-                    with patch("config.MAIL_USERNAME", None):
-                        with patch("config.MAIL_PASSWORD", None):
+                    with patch("config.RESEND_API_KEY", None):
+                        with patch("config.MAIL_DEFAULT_SENDER", None):
                             with patch("config.ENV", "development"):
                                 from config import validate_config
                                 errors = validate_config()
-                                assert any("MAIL_USERNAME" in e for e in errors)
+                                # Was MAIL_USERNAME until 2026-11-24. Nothing
+                                # sends over SMTP; RESEND_API_KEY is what the
+                                # one real sender (core/email.py) needs.
+                                assert any("RESEND_API_KEY" in e for e in errors)
 
     def test_validate_production_secret_key(self):
         """Test validation catches default secret key in production"""

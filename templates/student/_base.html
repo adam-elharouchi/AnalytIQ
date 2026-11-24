@@ -10,6 +10,17 @@
   <meta name="theme-color" content="#111827" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
 
+  <!-- Installable app (spec §5.3). The manifest's start_url is
+       /student/home, so the icon opens the student app rather than the
+       professor platform. apple-touch-icon is separate because iOS ignores
+       the manifest's icons for the home screen. -->
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AnalytIQ" />
+  <meta name="mobile-web-app-capable" content="yes" />
+
   <!-- styles.css first: student.css consumes its :root tokens and defines no
        colours of its own (docs/DECISIONS.md D-004). -->
   <link rel="stylesheet" href="/static/css/styles.css" />
@@ -27,6 +38,17 @@
   <div class="stu-shell">
     <header class="stu-header">
       {% block header %}<h1>{% block heading %}AnalytIQ{% endblock %}</h1>{% endblock %}
+      <!-- Settings lives here rather than as a fifth tab: four is already
+           the comfortable limit on a narrow phone, and this is not a place
+           anyone goes often. -->
+      <a class="stu-header__settings" href="/student/settings" aria-label="Settings" title="Settings">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"
+             stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+             stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.14.35.4.65.73.86.29.18.63.28.97.28H21a2 2 0 1 1 0 4h-.09c-.7 0-1.33.42-1.6 1.06z"></path>
+        </svg>
+      </a>
     </header>
 
     <main class="stu-main" id="stu-main">
@@ -40,6 +62,7 @@
       <a class="stu-tab" href="/student/sources" {% block tab_sources %}{% endblock %}>Decks</a>
     </nav>
   </div>
+  <script src="/static/js/student-pwa.js?v=1"></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

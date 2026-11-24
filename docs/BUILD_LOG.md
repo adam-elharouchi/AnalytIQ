@@ -859,3 +859,76 @@ broke the build.
 `jinja2` and `werkzeug` are allowed explicitly: application code imports both
 directly and Flask supplies them, which is a real undeclared dependency but a
 benign one. Listing them beats a silent exception.
+
+---
+
+# 2026-11-24 — Phase 5: the installable app
+
+Manifest, service worker, offline review, magic-link sign-in, a settings
+screen, and students finally landing in their own app.
+
+| File | What it is |
+|---|---|
+| `static/manifest.json`, `static/icons/*` | installable metadata; `start_url` is `/student/home` |
+| `scripts/generate_pwa_icons.js` | generates the five icons from the brand colours |
+| `static/sw.js`, `core/factory.py` | the service worker, served from `/` so its scope covers the app |
+| `static/js/student-pwa.js` | registration, the update banner, the install prompt, the kill switch |
+| `migrations/023_magic_link_tokens.sql` | single-use sign-in links, hashed at rest |
+| `blueprints/auth.py` | `_issue_session` extracted; magic-link request/consume; `signin-methods` |
+| `templates/signin-link.html`, `static/js/signin-link.js` | the exchange page |
+| `static/js/magic-link.js`, `templates/login.html` | "email me a sign-in link" |
+| `static/js/auth.js` | `homeForCurrentUser()` — students go to the student app |
+| `templates/student/settings.html`, `static/js/student-settings.js` | profile, courses, install, reset, sign out |
+| `static/js/student-review.js`, `student-scan.js` | offline review; scanning says it needs a network |
+| `config.py`, `.env.example` | FEATURE_EMAIL fixed, `MAGIC_LINK_EXPIRY_MINUTES` |
+
+**Tests: 1623 passed, 12 skipped, 0 failed** (1587 before). flake8, black
+(pinned 23.12.1) and bandit all clean.
+
+**Verified in a real browser, not just by reading the source.** Playwright
+registered the worker and reported back: scope `/` rather than `/static/`,
+24 shell entries cached, **zero API paths among them**, manifest linked. The
+magic-link flow was run end to end against Postgres: the token emailed, the
+same token refused the second time, the stored value a 64-character hash
+rather than the token itself, and an unknown address getting a byte-identical
+response to a known one.
+
+**What broke, and how it was caught.**
+
+1. *The service worker would have been cached for 24 hours.* Found by writing
+   the test for it. `/sw.js` is a `.js` file, so the static-asset hook in
+   `core/factory.py` overrode the route's `no-store` with
+   `public, max-age=86400`. A worker that cannot be replaced for a day turns
+   one bad deploy into a permanent one for everyone who already loaded it —
+   the precise failure the header exists to prevent. The route had the right
+   header; something else was taking it away.
+2. *`FEATURE_EMAIL` asked for credentials that do nothing.* `config.validate()`
+   required `MAIL_USERNAME` and `MAIL_PASSWORD`. Nothing in the application
+   opens an SMTP connection — there is no `smtplib` anywhere — and the
+   credential that actually sends, `RESEND_API_KEY`, was never checked. So
+   turning the flag on, which is what Adam asked for, would have demanded two
+   unused secrets and then failed at the first send for want of a third.
+3. *Settings reused the page editor for one-line fields.* `.stu-page__text`
+   is the extracted-text editor: monospace, 160px tall, sized for a paragraph
+   of OCR. On a course name it rendered as a big empty textarea. Found by
+   screenshotting; fixed with a real `.stu-input`.
+4. *`window.authManager` is always undefined.* `auth.js` declares it with
+   `const` at the top level of a classic script, which makes a script-scope
+   binding and not a property of `window`. My first draft checked
+   `window.authManager` and would have silently taken the fallback path every
+   time. Referenced by bare name with a `typeof` guard instead.
+5. *Two ports wasted on Chromium's blocklist.* 5060 and 5061 are SIP ports and
+   it refuses to navigate to them — `ERR_UNSAFE_PORT`, which reads like a
+   server problem and is not.
+6. *A stale template told me the CSS fix had failed.* Flask caches compiled
+   templates and the server predated the edit, so the page still carried the
+   old class and the screenshot looked worse than before. Measuring the
+   computed style rather than trusting the picture is what showed the class
+   attribute itself was stale.
+
+**Not done, and it is in Adam's hands.** `FEATURE_EMAIL=True` is now in
+`.env.example` with `adamelharouchi@myanalytiq.org` as the sender, but the
+magic-link button stays hidden until the deployment has a `RESEND_API_KEY`
+and that address is verified in Resend. `/api/v1/auth/signin-methods` is what
+the login page asks, so the button appears on its own once both are true —
+no deploy needed to switch it on.

@@ -1,0 +1,26 @@
+{
+  "name": "AnalytIQ — study from your own notes",
+  "short_name": "AnalytIQ",
+  "description": "Photograph your slides and notes. Get flashcards, practice questions and verified step-by-step solutions, traced back to the page they came from.",
+  "id": "/student/home",
+  "start_url": "/student/home",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#111827",
+  "theme_color": "#111827",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["education", "productivity"],
+  "icons": [
+    { "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icons/icon-192-maskable.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/static/icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Review due cards", "short_name": "Review", "url": "/student/review" },
+    { "name": "Scan new pages", "short_name": "Scan", "url": "/student/scan" },
+    { "name": "Solve a problem", "short_name": "Solve", "url": "/student/solve" }
+  ]
+}

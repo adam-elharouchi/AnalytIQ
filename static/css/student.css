@@ -469,3 +469,99 @@
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
+
+/* ---------------------------------------------------------------------------
+   Phase 5 — installable app, settings
+
+   The header gets a settings link rather than the tab bar getting a fifth
+   tab: four is already the comfortable limit at 390px, and settings is not
+   somewhere anyone goes twice a day.
+   --------------------------------------------------------------------------- */
+
+.stu-header__settings {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;        /* a 44px target, which is the iOS minimum */
+  margin-right: -0.5rem;  /* optically aligned to the gutter, not boxed in */
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.stu-header__settings:hover,
+.stu-header__settings:focus-visible { color: var(--color-primary); }
+
+/* A labelled form row. The label wraps the input so the whole thing is a
+   tap target, which matters more on a phone than it reads on a desktop. */
+.stu-field {
+  display: block;
+  margin-top: var(--spacing-sm);
+}
+
+.stu-field > span { display: block; margin-bottom: 0.25rem; }
+
+/* The update / install bar. Fixed above the tab bar rather than at the very
+   bottom, or it would sit under it. */
+.stu-appbar {
+  position: fixed;
+  left: var(--spacing-md);
+  right: var(--spacing-md);
+  bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--bg-card);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-size: var(--font-size-sm);
+}
+
+.stu-appbar > span { flex: 1; min-width: 0; }
+
+.stu-appbar__action {
+  min-height: 2.25rem;
+  padding: 0 var(--spacing-md);
+  font-size: var(--font-size-sm);
+}
+
+.stu-appbar__dismiss {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.25rem;
+}
+
+/* A single-line text field.
+ *
+ * Settings originally reused .stu-page__text for these, which is the
+ * extracted-page *editor*: monospace, several lines tall, sized for a
+ * paragraph of OCR output. On a one-line course name it rendered as a big
+ * empty textarea with a monospace placeholder. Found by screenshotting.
+ */
+.stu-input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0 var(--spacing-sm);
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.stu-input:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+
+.stu-input::placeholder { color: var(--text-secondary); }

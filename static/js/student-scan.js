@@ -117,6 +117,16 @@
 
   async function start() {
     clearError();
+
+    // Scanning needs a vision model, so it cannot work offline. Saying so
+    // beats queueing the upload silently: the student would put the phone
+    // away believing the scan was under way, and find nothing later.
+    if (navigator.onLine === false) {
+      showError('Scanning needs a connection — the pages are read by a model on the '
+                + 'server. Your review cards still work offline.');
+      return;
+    }
+
     startEl.disabled = true;
     var pdf = files.find(function (f) { return f.type === 'application/pdf'; });
 
