@@ -1192,8 +1192,9 @@ def submit_attempt(exercise_id):
             # supports. Nothing the student wrote is lost.
             limit_error = str(exc)
             result = _unmarked(str(exc))
-        except Exception as exc:
+        except Exception:
             # An outage is not a wrong answer, so it must not score zero.
+            # exc_info=True carries the traceback, so the exception needs no name.
             logger.error("Short-answer marking failed for %s", exercise_id, exc_info=True)
             result = _unmarked("We could not mark this just now. Your answer is saved.")
 
