@@ -974,3 +974,59 @@ refusal says what is wrong and what still works.
 The server stays the authority on scheduling. A replayed rating goes through
 the same endpoint, so FSRS computes exactly what it would have computed live;
 only the arrival time differs.
+
+---
+
+## D-042 — Analytics read as the owner, and return only aggregates
+**Date:** 2026-11-24 · **Phase:** 6 · **Decided by:** Adam (chose this over rollup tables)
+
+**Decided.** `services/student/analytics.py` uses the ordinary pooled
+connection — the table owner, which bypasses RLS — because a platform total
+scoped to one student is not a total. What makes that safe is that the module
+only ever computes counts, sums and ratios: there is no function in it that
+reads a text column, so there is no endpoint above it that could return one.
+Superadmin only, in its own blueprint, with group counts suppressed below
+`MIN_COHORT = 5`.
+
+**Alternatives.** Nightly rollup tables, so nothing reads across students at
+request time. A second database role with `SELECT` on aggregates only.
+
+**Why.** Rollups are safer in principle and were the other serious option.
+They lose on two counts: they are a new write path, and they depend on a job
+that can stop silently — and a stopped rollup job looks exactly like "no
+activity", which is the one failure mode a dashboard must not have.
+
+The risk this takes on is real and bounded: one module can see every row. It
+is bounded by `tests/integration/test_analytics_privacy.py`, which seeds a
+student whose every text field carries a unique marker, calls every endpoint,
+and fails if the marker appears — plus a stronger test that fails on *any*
+unexpected string, so a leak does not need the marker to be caught.
+Demonstrated: adding a plausible-looking "recent errors" field that selects
+`student_ai_logs.error` fails four of those tests.
+
+Suppression below five is not security theatre. With three students in a
+pilot, "active students: 3" next to a reject rate is a statement about three
+identifiable people.
+
+---
+
+## D-043 — Cost figures need a configured price, or they report nothing
+**Date:** 2026-11-24 · **Phase:** 6 · **Decided by:** Claude
+
+**Decided.** `GEMINI_PRICE_PER_MTOK_IN` / `_OUT` are configuration with no
+default. Unset, every cost field is `null` and the dashboard says "No data
+yet — set GEMINI_PRICE_PER_MTOK_IN/OUT".
+
+**Alternatives.** Hard-code today's Gemini prices. Default to a rough figure.
+
+**Why.** `cost_per_page_usd` is not a curiosity — D-007 deferred setting the
+daily page limit until a measured cost existed, so this number will be used
+to make a decision. A figure derived from a stale hard-coded price would look
+exactly like a measured one and quietly set the wrong limit. Model prices
+change without announcements; a constant in the repository would be wrong
+within months and nothing would say so.
+
+The same reasoning produced `_ratio()` returning `None` rather than `0.0`
+when there is nothing to divide. "No data yet" and "zero per cent" are
+different facts, and a dashboard showing 0% for an empty pilot is lying in a
+way that looks like information.

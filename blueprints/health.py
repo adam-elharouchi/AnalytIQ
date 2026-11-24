@@ -36,6 +36,40 @@ _HEALTH_CACHE_TTL = 30  # seconds
 # ---------------------------------------------------------------------------
 
 
+def _migration_status():
+    """Which migration files have not been recorded as applied.
+
+    Reports names only — they are filenames in the repository, not data.
+    Never raises: a health check that cannot answer should say so, not 500.
+    """
+    try:
+        import glob
+        import os
+
+        from core.database import get_db_connection
+
+        migrations_dir = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "migrations"
+        )
+        on_disk = {os.path.basename(p) for p in glob.glob(os.path.join(migrations_dir, "*.sql"))}
+
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute("SELECT filename FROM schema_migrations")
+            applied = {row[0] for row in cur.fetchall()}
+
+        pending = sorted(on_disk - applied)
+        return {
+            "status": "healthy" if not pending else "pending",
+            "applied": len(applied & on_disk),
+            "total": len(on_disk),
+            "pending": pending,
+        }
+    except Exception:
+        logger.warning("Health check: could not read migration state", exc_info=True)
+        return {"status": "unknown"}
+
+
 def _run_health_checks():
     """Run all service health checks; return (status_dict, http_code). Cached 30 s."""
     global _health_cache, _health_cache_time
@@ -68,6 +102,17 @@ def _run_health_checks():
         all_healthy = False
         health_status["services"]["database"] = {"status": "unhealthy"}
         logger.error("Health check: database unhealthy", exc_info=True)
+
+    # 1b. Migrations (gap audit G-6)
+    #
+    # Nothing reported this until Phase 6. The boot-time migration runner
+    # catches every exception and logs a warning, so a schema that never
+    # applied looked exactly like one that did — the application started
+    # fine and the feature failed later with a column error. The deploy
+    # step now gates migrations, but a drifted database can still happen
+    # (a restored backup, a hand-edited schema), and "which migrations are
+    # missing" should be answerable without SSH.
+    health_status["services"]["migrations"] = _migration_status()
 
     # 2. Gemini API (NON-CRITICAL)
     gemini_api_key = config.GEMINI_API_KEY

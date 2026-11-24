@@ -63,3 +63,22 @@ def test_every_student_template_is_reachable_and_is_a_student_page(client):
         resp = client.get(path)
         assert resp.status_code == 200, f"{path} -> {resp.status_code}"
         assert "stu-shell" in resp.get_data(as_text=True), f"{path} is not the student shell"
+
+
+def test_the_student_analytics_dashboard_is_linked_from_somewhere(client):
+    """G-1 again: a page nothing links to is a page nobody finds.
+
+    The Decks tab shipped broken for three phases because a hand-written
+    link and a path-discovered template had nothing connecting them. This
+    is the other half of that — a template that exists and is reachable by
+    URL only.
+    """
+    import os
+
+    assert os.path.exists("templates/admin-student-analytics.html")
+    superadmin = open("templates/superadmin-dashboard.html", encoding="utf-8").read()
+    assert "/admin-student-analytics" in superadmin, (
+        "the student analytics dashboard is not linked from the superadmin "
+        "dashboard, so nothing in the product leads to it"
+    )
+    assert client.get("/admin-student-analytics").status_code == 200

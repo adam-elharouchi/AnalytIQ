@@ -932,3 +932,65 @@ magic-link button stays hidden until the deployment has a `RESEND_API_KEY`
 and that address is verified in Resend. `/api/v1/auth/signin-methods` is what
 the login page asks, so the button appears on its own once both are true —
 no deploy needed to switch it on.
+
+---
+
+# 2026-11-24 — Phase 6: instrumentation
+
+The numbers behind the product, for the person running it.
+
+| File | What it is |
+|---|---|
+| `services/student/analytics.py` | the read layer — aggregates only, reads as the owner |
+| `blueprints/student_analytics.py` | three superadmin endpoints |
+| `templates/admin-student-analytics.html`, `static/js/admin-student-analytics.js`, `static/css/admin-analytics.css` | the dashboard |
+| `blueprints/health.py` | `/api/health/detail` now reports pending migrations (G-6) |
+| `config.py`, `.env.example` | token prices |
+
+**Most of the data already existed.** Every phase has been writing it —
+tokens per job since Phase 2, reject counts since Phase 3, verified and
+mismatch flags since 4b, `claimed_without_evidence` since 4c, per-call model
+since the audit backlog. Phase 6 is mostly *reading*, which made it a smaller
+phase than it sounded.
+
+**The decision it unblocks.** `cost_per_page_usd` is the figure D-007
+deferred the daily page limit on. The limit has been a placeholder 30 since
+Phase 2 with a note saying to set it from a measured number. That number now
+has somewhere to come from — it needs real traffic and a configured price,
+not a guess.
+
+**The design risk, and what bounds it.** This is the one module that reads
+across accounts, because RLS would otherwise scope every "platform total" to
+whoever is signed in. `tests/integration/test_analytics_privacy.py` seeds a
+student whose every text field carries a unique marker and fails if it
+appears in any response — plus a stronger test that rejects *any* unexpected
+string, so a leak need not contain the marker to be caught. Demonstrated by
+adding a plausible "recent errors" field that selects `student_ai_logs.error`:
+four tests fail (D-042).
+
+**Tests: 1658 passed, 12 skipped, 0 failed** (1623 before). The cost
+arithmetic is checked against hand-worked numbers — 1M tokens in at $0.10/M
+plus 500k out at $0.40/M over 10 pages is $0.03 a page — so the test is a
+check on the code rather than a copy of it. flake8, black and bandit clean.
+
+**What broke, and how it was caught.**
+
+1. *The "Again" hint asserted a verdict.* "Too high: cards are too hard" sat
+   under 18.2%, which is fine. The hint was meant to explain what a high
+   value means and instead claimed the current one was high. Found by reading
+   the screenshot rather than the code.
+2. *A dollar total with four decimal places.* `$3.4800` reads as a rate, not
+   a sum. Per-unit costs need the places; totals do not.
+3. *A bare `app.test_client()` is not the pytest `client`.* The
+   `X-Test-User-ID` headers only authenticate under the fixture, so my first
+   check of the migration health field was reading a 401 and showing `null`.
+   Two minutes spent suspecting the code before checking the status code.
+
+**Also closed:** G-6, the last of the audit's severity-3 items — nothing
+reported migration drift, so a schema that never applied looked exactly like
+one that did. `/api/health` is unchanged and still returns only `{"status"}`:
+it is Render's unauthenticated probe and must not start listing internals.
+
+**A note on reading it today.** You have no users, so most of this will say
+"No data yet". That is deliberate — see D-043 — and it is the honest state
+rather than a wall of zeros.
