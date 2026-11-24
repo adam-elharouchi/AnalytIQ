@@ -696,3 +696,73 @@ of their working, aligned against a solution, with the step where they went
 wrong identified. That was listed as Phase 4c when Phase 4b was scoped; on
 reflection it is its own phase, not a sibling of short-answer marking, and
 saying so beat folding it in quietly.
+
+---
+
+# 2026-11-24 — Gap audit, and the three things it turned up
+
+Adam asked for a read of the whole repository before moving on. The findings
+are in `docs/GAPS.md` (16 entries, four severities). This entry is what was
+*fixed* in the same pass.
+
+**G-0 — solve mode could not work against a real database.** The worst of
+them, and not on the list until the fix work surfaced it. Phase 4b's
+`start_solve` writes `status = 'solving'`; migration 016's CHECK constraint
+never allowed that value. Against Postgres the UPDATE raises
+`check_violation`, the transaction aborts, and the endpoint 500s. The whole of
+Phase 4b was non-functional in production and CI was green.
+
+The reason nothing caught it is the part worth keeping: **every route test
+mocks the cursor, and a MagicMock accepts any SQL at all.** 1,542 tests said
+nothing about whether the statement was valid. Fixed by migration 022, plus
+`SOURCE_STATUSES` as one declared list the application writes from, enforced
+at the call site, and an integration test that compares it against the live
+constraint in both directions (D-036). Reverting the constraint to its 016
+form fails 3 of those 9 tests, so the guard is real.
+
+**G-1 — the Decks tab served the professor platform.** `/student/sources` has
+been in the tab bar of every student screen since Phase 2 with no template
+behind it, so the generic frontend route fell through to `index.html`. A
+quarter of the navigation, everywhere, left the mobile app — with a 200 and
+nothing in any log.
+
+Built `templates/student/sources.html` and `static/js/student-sources.js`:
+every scan with its status in words, what came out of it, and a destination
+that depends on where the scan actually is. That last part fixed a second
+thing — the home screen sent every source to `/student/deck` regardless of
+status, so a scan still being read opened an empty deck. Both screens now
+route a scan in flight to the progress screen and a problem to its solution.
+
+`GET /sources` gained card, exercise and solution counts, as correlated
+subqueries so a source with nothing generated still appears with a zero —
+which is the case a student most needs to see.
+
+`tests/unit/test_student_navigation.py` reads the tab bar out of `_base.html`
+and asserts every link returns the student shell, so a hand-written tab and a
+path-discovered template cannot drift apart again. Removing `sources.html`
+fails 2 of its 10 tests.
+
+**G-2 — nothing could reach the marking backfill.** Phase 4c built
+`POST /attempts/<id>/mark` and `GET /attempts/unmarked` so an answer left
+unmarked by the daily cap or a model outage is recoverable, then shipped with
+no caller. Now a "Waiting to be marked" section on the home screen, one
+button per answer — per answer rather than "mark all", for the same reason the
+endpoint is: one tap should not spend a day's allowance. A failure there never
+blocks the home screen.
+
+**Also fixed, found by screenshotting.** `.stu-btn` never reset
+`text-decoration`, so every `<a class="stu-btn">` rendered as underlined link
+text. Systemic since Phase 4: "Back home" on the review and practice screens
+has looked like that all along. One declaration fixed all four, verified by
+reading computed style on each screen.
+
+**Tests: 1563 passed, 12 skipped, 0 failed** (1542 before). flake8, black
+(pinned 23.12.1) and bandit all clean.
+
+**Still open from the audit**, in rough priority: the `solve_problem` Celery
+task is not routed to the student queue (G-3), `student_ai_logs` is a dead
+table (G-4), `POST /exercises/<id>/attempt` spends money with no rate limit
+(G-5), `RUN_MIGRATIONS_ON_BOOT` is still on alongside the deploy step (G-6),
+the student schema is absent from `DATABASE_SCHEMA.md` (G-7), and
+`workers/student_tasks.py` is the least-covered module in the stack at 59%
+(G-11).

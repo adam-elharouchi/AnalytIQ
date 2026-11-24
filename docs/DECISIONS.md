@@ -791,3 +791,35 @@ reference.
 Two to four points, not more: one point is a question that should have been
 multiple choice, and more than four gives the student a wall of red for an
 answer that was mostly right.
+
+---
+
+## D-036 — One declared list of source statuses, enforced at both ends
+**Date:** 2026-11-24 · **Phase:** 4c follow-up · **Decided by:** Claude
+
+**Decided.** `core.student_db.SOURCE_STATUSES` is the single list of values
+`student_sources.status` may take. `_set_source_status` refuses anything not
+in it, and an integration test reads the live CHECK constraint and asserts it
+matches the list exactly, in both directions.
+
+**Alternatives.** Add `'solving'` to the constraint and move on. Drop the
+CHECK constraint so this cannot happen again.
+
+**Why.** Phase 4b shipped `status = 'solving'` against a constraint that did
+not allow it, which made `POST /sources/<id>/solve` a 500 and solve mode
+non-functional in production. 1,542 tests passed, because route tests mock the
+cursor and a `MagicMock` accepts any SQL.
+
+Adding the value alone would fix this instance and leave the mechanism that
+produced it. Dropping the constraint would trade a loud failure for a silent
+one — a typo'd status would then be stored happily and break a query later.
+
+The pair is what matters: the application-side guard turns a `check_violation`
+several frames away into a clear error at the call site, and the test makes
+the database and the code disagree *in CI* rather than in front of a student.
+Demonstrated by reverting the constraint to its migration-016 form: 3 of the
+9 tests fail.
+
+The wider lesson is recorded here because it will recur: **a mocked cursor
+proves nothing about SQL.** Anything that depends on a constraint, a column
+existing, or a type needs a test against a real database.

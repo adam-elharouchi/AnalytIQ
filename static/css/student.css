@@ -119,6 +119,11 @@
   font-size: var(--font-size-base);
   font-weight: 600;
   cursor: pointer;
+  /* .stu-btn is used on <a> as well as <button> — "Back home" on the review
+     and practice screens, and the actions on the Decks screen. Without this
+     those inherit the global underline and read as links wearing a button,
+     which is how they shipped in Phase 4. */
+  text-decoration: none;
   transition: background var(--transition-fast), opacity var(--transition-fast);
 }
 

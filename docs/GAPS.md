@@ -18,9 +18,41 @@ migrations, 28 documents.
 
 ---
 
+## Severity 0 — found while fixing the above, and worse than any of them
+
+### G-0. Solve mode could not work against a real database — **FIXED 2026-11-24**
+
+`student_sources.status` has `CHECK (status IN ('uploaded', 'extracting',
+'generating', 'ready', 'failed'))` from migration 016. Phase 4b's
+`start_solve` writes:
+
+```sql
+UPDATE student_sources SET status = 'solving' ...
+```
+
+`'solving'` is not in that list. Against a real database the UPDATE raises
+`check_violation`, the transaction aborts, and `POST /sources/<id>/solve`
+returns a 500. **Solve mode — the whole of Phase 4b — could not work in
+production.** Verified directly against Postgres before fixing.
+
+Nothing caught it, and the reason matters more than the bug. Every route test
+mocks the cursor, and a `MagicMock` accepts any SQL you hand it. The Phase 4b
+integration tests inserted rows directly rather than going through the route.
+So 1,542 passing tests said nothing about whether the SQL was valid.
+
+Fixed by migration 022. The guard against a repeat is
+`core.student_db.SOURCE_STATUSES` — one declared list the application writes
+from, which `_set_source_status` enforces at the call site — plus
+`tests/integration/test_student_source_status.py`, which reads the live CHECK
+constraint and asserts it matches that list **in both directions**, so the
+next divergence fails in CI. Demonstrated: reverting the constraint to its
+016 form fails 3 of those 9 tests.
+
+---
+
 ## Severity 1 — a student hits this today
 
-### G-1. The "Decks" tab goes to the wrong product
+### G-1. The "Decks" tab goes to the wrong product — **FIXED 2026-11-24**
 
 `templates/student/_base.html` puts three tabs on **every** student screen:
 Home, Scan, Solve, Decks. `templates/student/sources.html` does not exist, so
@@ -39,7 +71,7 @@ mobile app. This is the single most visible defect in the student product.
 status and deck counts. The API it needs (`GET /api/v1/student/sources`)
 already exists and is tested.
 
-### G-2. Nothing can trigger the marking backfill I built an hour ago
+### G-2. Nothing can trigger the marking backfill I built an hour ago — **FIXED 2026-11-24**
 
 Phase 4c added `POST /api/v1/student/attempts/<id>/mark` and
 `GET /api/v1/student/attempts/unmarked` so that short answers saved before
@@ -182,6 +214,17 @@ For contrast the rest of the stack: `rubric.py` 99%, `scheduling.py` 99%,
 `tests/e2e/` has four flows, all professor-product. The "student" in
 `test_signup_flow.py` is a class-enrolled student, not a mobile user. There is
 no test that scans → extracts → generates → reviews as one journey.
+
+### G-16. `.stu-btn` on an `<a>` rendered as an underlined link — **FIXED 2026-11-24**
+
+Found by screenshotting the new Decks screen: its "Scan new pages" action
+rendered as underlined link text, not a button. `.stu-btn` never reset
+`text-decoration`, so every `<a class="stu-btn">` inherited the global
+underline.
+
+Systemic, not new: "Back home" on both the review and practice screens has
+looked like this since Phase 4. One declaration in `.stu-btn` fixes all four,
+verified by reading computed style on each screen.
 
 ### G-13. Two products share the `student-` JavaScript prefix
 

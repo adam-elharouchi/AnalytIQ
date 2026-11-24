@@ -205,10 +205,24 @@ def create_source():
 @bp.route(f"{API}/sources", methods=["GET"])
 @require_auth
 def list_sources():
+    """Every scan, newest first — what the Decks screen is built from.
+
+    The counts are what make the list worth looking at: "12 pages" says
+    nothing about whether a scan produced anything, and a source that
+    extracted but generated nothing is the case a student most needs to see.
+    They are correlated subqueries rather than joins so that a source with no
+    cards still appears, with a zero, instead of dropping out of the list.
+    """
     with student_cursor(commit=False) as cur:
         cur.execute(
             """SELECT s.id, s.title, s.mode, s.kind, s.status, s.page_count,
-                      s.course_id, c.name, s.created_at
+                      s.course_id, c.name, s.created_at,
+                      (SELECT count(*) FROM student_cards k
+                        WHERE k.source_id = s.id AND k.status = 'active'),
+                      (SELECT count(*) FROM student_exercises e
+                        WHERE e.source_id = s.id AND e.status = 'active'),
+                      (SELECT count(*) FROM student_solutions sol
+                        WHERE sol.source_id = s.id)
                  FROM student_sources s
             LEFT JOIN student_courses c ON c.id = s.course_id
              ORDER BY s.created_at DESC
@@ -228,6 +242,9 @@ def list_sources():
                         "page_count": r[5],
                         "course": {"id": r[6], "name": r[7]} if r[6] else None,
                         "created_at": r[8].isoformat() if r[8] else None,
+                        "cards": int(r[9] or 0),
+                        "exercises": int(r[10] or 0),
+                        "solutions": int(r[11] or 0),
                     }
                     for r in rows
                 ]

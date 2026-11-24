@@ -21,7 +21,7 @@ import logging
 from celery import shared_task
 
 import config
-from core.student_db import student_cursor
+from core.student_db import SOURCE_STATUSES, student_cursor
 from services.student import extract, provider, usage
 
 logger = logging.getLogger(__name__)
@@ -67,6 +67,17 @@ def _set_job(cur, job_id, **fields):
 
 
 def _set_source_status(cur, source_id, status):
+    """Move a source to a new status, refusing one the database would reject.
+
+    The guard is here because the alternative is a check_violation that aborts
+    the transaction several frames away from the mistake — which is how Phase
+    4b's 'solving' status reached production (migration 022).
+    """
+    if status not in SOURCE_STATUSES:
+        raise ValueError(
+            f"{status!r} is not a source status; add it to "
+            f"core.student_db.SOURCE_STATUSES and write a migration"
+        )
     cur.execute(
         "UPDATE student_sources SET status = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
         (status, source_id),
