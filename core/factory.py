@@ -465,6 +465,73 @@ def register_blueprints(app) -> None:
 # ---------------------------------------------------------------------------
 
 
+def register_marketing_host(app) -> None:
+    """Serve the institutional page on MARKETING_HOST, send everything else to the app.
+
+    One deployment, two domains (see config.MARKETING_HOST):
+
+        myanalytiq.org/          -> the static institutional page
+        myanalytiq.org/static/*  -> served normally, so that page has its CSS
+        myanalytiq.org/anything  -> 301 to the same path on myanalytiq.com
+        myanalytiq.com/*         -> untouched
+
+    The redirect is the point, not a nicety. Authentication is a JWT in
+    localStorage, which is per-origin: a student signed in on .org would be
+    silently signed out as soon as any link moved them to .com. Keeping one
+    origin for the app removes that failure mode rather than documenting it.
+
+    Inactive unless the Host header actually matches, so local development,
+    the tests and Render's own *.onrender.com hostname are unaffected.
+    """
+    if not config.MARKETING_HOST:
+        logger.info("MARKETING_HOST is unset; both domains serve the app")
+        return
+
+    marketing_hosts = {
+        config.MARKETING_HOST.lower(),
+        f"www.{config.MARKETING_HOST.lower()}",
+    }
+
+    @app.before_request
+    def _route_marketing_host():
+        from flask import redirect, render_template, request
+
+        # request.host includes the port; compare on the hostname alone so a
+        # non-standard port in front of the app does not defeat the match.
+        host = (request.host or "").split(":")[0].lower()
+        if host not in marketing_hosts:
+            return None
+
+        path = request.path or "/"
+
+        # The page's own assets must load from the same host, or it renders
+        # unstyled while the redirect bounces them away.
+        if path.startswith("/static/") or path == "/favicon.ico":
+            return None
+
+        if path == "/":
+            return render_template("marketing.html")
+
+        # Everything else belongs to the app, which lives on one origin.
+        target = f"https://{config.APP_HOST}{path}"
+        if request.query_string:
+            target = f"{target}?{request.query_string.decode('utf-8', 'ignore')}"
+
+        # 301 for a GET — permanent, and search engines stop asking. For any
+        # other method 308, which preserves the method and body: a 301 on a
+        # POST is downgraded to a GET by the browser, so a form or API call
+        # aimed at the wrong host would arrive stripped of its payload and
+        # fail in a way nobody could diagnose from the response.
+        code = 301 if request.method in ("GET", "HEAD") else 308
+        return redirect(target, code=code)
+
+    logger.info(
+        "Marketing host active: %s serves the institutional page, everything else -> %s",
+        config.MARKETING_HOST,
+        config.APP_HOST,
+    )
+
+
 def register_frontend_routes(app) -> None:
     """Register the catch-all and named page routes for Jinja2 templates."""
     import os as _os

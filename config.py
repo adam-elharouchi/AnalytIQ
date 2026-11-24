@@ -297,6 +297,24 @@ SSO_ENCRYPTION_KEY = os.getenv("SSO_ENCRYPTION_KEY")
 SSO_STATE_TTL = int(os.getenv("SSO_STATE_TTL", 600))  # 10 minutes
 # Base URL used to build SSO callback URIs and post-login redirects
 FRONTEND_URL = os.getenv("FRONTEND_URL", "https://myanalytiq.com")
+
+# ---------------------------------------------------------------------------
+# Two domains, one deployment
+# ---------------------------------------------------------------------------
+# myanalytiq.org is the institutional front door — a static page for
+# universities and for anyone evaluating AnalytIQ. myanalytiq.com is the
+# product. One Render service serves both; core/factory.py routes on the Host
+# header, so there is no second deployment and no second bill.
+#
+# Everything except the marketing page itself redirects .org -> .com. That is
+# not tidiness: the JWT lives in localStorage, which is per-origin, so a
+# student who ended up signed in on .org would be signed out the moment any
+# link sent them to .com. Keeping exactly one origin for the app avoids a
+# class of "it logged me out for no reason" bug entirely.
+#
+# Set MARKETING_HOST empty to turn the whole thing off.
+MARKETING_HOST = os.getenv("MARKETING_HOST", "myanalytiq.org")
+APP_HOST = os.getenv("APP_HOST", "myanalytiq.com")
 SSO_REDIRECT_BASE_URL = FRONTEND_URL
 
 # ============================================================================

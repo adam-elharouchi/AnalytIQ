@@ -1,0 +1,159 @@
+/* ===========================================================================
+   AnalytIQ — the institutional page on myanalytiq.org.
+
+   Built on the same :root tokens as styles.css and the student app, so the
+   marketing domain and the product read as one company. No colours, fonts or
+   radii are defined here.
+
+   Served by core/factory.register_marketing_host, which also redirects every
+   other path on this host to the app on myanalytiq.com.
+   =========================================================================== */
+
+.mk-body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-family);
+  line-height: var(--line-height-relaxed);
+  margin: 0;
+}
+
+.mk-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md) var(--spacing-lg);
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.mk-brand {
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.mk-cta {
+  color: var(--color-primary);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+main {
+  max-width: var(--container-max-width, 64rem);
+  margin: 0 auto;
+  padding: 0 var(--spacing-lg);
+}
+
+.mk-hero {
+  padding: var(--spacing-xl) 0;
+  max-width: 44rem;
+}
+
+.mk-hero h1 {
+  /* Fluid rather than stepped: this is the one line that has to read well on
+     both a phone and a projector in a meeting. */
+  font-size: clamp(1.9rem, 5vw, 3rem);
+  line-height: var(--line-height-tight);
+  margin: 0 0 var(--spacing-md);
+}
+
+.mk-lede {
+  font-size: var(--font-size-lg);
+  color: var(--text-secondary);
+  margin: 0 0 var(--spacing-lg);
+}
+
+.mk-actions { display: flex; flex-wrap: wrap; gap: var(--spacing-sm); }
+
+.mk-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 3rem;
+  padding: 0 var(--spacing-lg);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.mk-btn--primary { background: var(--color-primary); color: var(--color-white); }
+.mk-btn--primary:hover { background: var(--color-primary-hover); }
+.mk-btn--ghost { border-color: var(--border-color); color: var(--text-primary); }
+
+.mk-section {
+  padding: var(--spacing-xl) 0;
+  border-top: 1px solid var(--border-color);
+  max-width: 48rem;
+}
+
+.mk-section h2 {
+  font-size: var(--font-size-xl);
+  margin: 0 0 var(--spacing-md);
+}
+
+.mk-section p { color: var(--text-secondary); margin: 0 0 var(--spacing-md); }
+
+/* Inline links inherit a global `a` colour intended for light surfaces, which
+   renders near-black on this background — the support address was legible
+   only by selecting it. */
+.mk-section a { color: var(--color-primary); }
+.mk-section a:hover { color: var(--color-primary-hover); }
+
+.mk-steps {
+  list-style: none;
+  counter-reset: step;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: var(--spacing-lg);
+}
+
+.mk-steps li { counter-increment: step; }
+
+.mk-steps h3 {
+  margin: 0 0 0.35rem;
+  font-size: var(--font-size-base);
+}
+
+.mk-steps h3::before {
+  content: counter(step);
+  display: inline-grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin-right: 0.6rem;
+  border-radius: var(--radius-full, 50%);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+}
+
+.mk-steps p { margin: 0; }
+
+.mk-grounding .mk-note {
+  border-left: 3px solid var(--color-primary);
+  padding-left: var(--spacing-md);
+  font-size: var(--font-size-sm);
+}
+
+.mk-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  max-width: var(--container-max-width, 64rem);
+  margin: 0 auto;
+  padding: var(--spacing-lg);
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.mk-footer nav { display: flex; gap: var(--spacing-md); }
+.mk-footer a { color: var(--text-secondary); }
+
+@media (min-width: 48rem) {
+  .mk-steps { grid-template-columns: repeat(3, 1fr); }
+}

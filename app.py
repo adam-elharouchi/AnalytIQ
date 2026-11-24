@@ -49,6 +49,7 @@ def create_app() -> Flask:
     factory.register_request_hooks(app)
     factory.register_error_handlers(app)
     factory.register_blueprints(app)
+    factory.register_marketing_host(app)
     factory.register_frontend_routes(app)
     factory.run_migrations(app)
 
