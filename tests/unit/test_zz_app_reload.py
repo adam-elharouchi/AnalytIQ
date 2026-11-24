@@ -23,6 +23,7 @@ from flask import jsonify
 def _safe_reload_app():
     """Reload app module, catching errors from duplicate route registration."""
     import app as app_module
+
     try:
         importlib.reload(app_module)
     except Exception:
@@ -36,20 +37,34 @@ class TestAppLoads:
     def test_app_is_flask_instance(self):
         import app as app_module
         from flask import Flask
+
         assert isinstance(app_module.app, Flask)
 
     def test_create_app_returns_flask_instance(self):
         from app import create_app
         from flask import Flask
+
         fresh = create_app()
         assert isinstance(fresh, Flask)
 
     def test_all_blueprints_registered(self):
         import app as app_module
+
         expected = {
-            "auth", "users", "classes", "chapters", "exercises",
-            "ai", "health", "lti", "superadmin", "tenant_admin",
-            "sso", "content_import", "flywheel", "platform",
+            "auth",
+            "users",
+            "classes",
+            "chapters",
+            "exercises",
+            "ai",
+            "health",
+            "lti",
+            "superadmin",
+            "tenant_admin",
+            "sso",
+            "content_import",
+            "flywheel",
+            "platform",
         }
         registered = set(app_module.app.blueprints.keys())
         assert expected.issubset(registered)
@@ -77,6 +92,7 @@ class TestAppCsrfEnabled:
     def test_csrf_feature_flag_reflects_config(self):
         import config as config_module
         import importlib
+
         try:
             with patch.dict(os.environ, {"FEATURE_CSRF": "True"}):
                 importlib.reload(config_module)
@@ -89,14 +105,23 @@ class TestAppCsrfEnabled:
 class TestAppCeleryInit:
     """Celery initialization is handled by factory.setup_celery."""
 
-    def test_celery_feature_flag_off_by_default(self):
-        """Verify Celery feature flag defaults to False when env var is absent."""
+    def test_celery_feature_flag_on_by_default(self):
+        """Verify the Celery feature flag defaults to True when the env var is absent.
+
+        Changed in Phase 2 (2026-11-24). Student extraction cannot run
+        synchronously — a 20-page scan outlives any request timeout (spec §5.5)
+        — so async is the shipping default and CI now runs with it on. This
+        test previously pinned False, which meant the configuration that
+        shipped was less exercised than the one under test.
+        """
         import config as config_module
+
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("FEATURE_ASYNC_TASKS", None)
             import importlib
+
             importlib.reload(config_module)
-            assert config_module.FEATURE_ASYNC_TASKS is False
+            assert config_module.FEATURE_ASYNC_TASKS is True
 
 
 class TestAppSwaggerUiInit:
@@ -105,6 +130,7 @@ class TestAppSwaggerUiInit:
     def test_swagger_ui_initializes(self):
         """Lines 145-167 run when flask_swagger_ui is available"""
         import app as app_module
+
         # Simply reload to re-execute the Swagger UI init code under coverage
         _safe_reload_app()
         # If flask_swagger_ui is installed, the /api/docs endpoint should exist
@@ -135,7 +161,9 @@ class TestAppApiDocsSpec:
                         assert response is not None
                     except TypeError as e:
                         if "MagicMock" in str(e):
-                            pytest.skip("api_docs has MagicMock residue from earlier mocking — skip")
+                            pytest.skip(
+                                "api_docs has MagicMock residue from earlier mocking — skip"
+                            )
                         raise
         else:
             # Route doesn't exist; test the function logic inline
@@ -146,7 +174,9 @@ class TestAppApiDocsSpec:
                         assert result is not None
                     except TypeError as e:
                         if "MagicMock" in str(e):
-                            pytest.skip("api_docs has MagicMock residue from earlier mocking — skip")
+                            pytest.skip(
+                                "api_docs has MagicMock residue from earlier mocking — skip"
+                            )
                         raise
 
 
@@ -162,6 +192,7 @@ class TestAppMainBlock:
         """Read app.py and extract the if __name__ == '__main__' block,
         padded so that line numbers match the original file."""
         import app as app_module
+
         source_path = os.path.abspath(app_module.__file__)
 
         with open(source_path) as f:
@@ -170,7 +201,7 @@ class TestAppMainBlock:
         # Find the line containing if __name__ == "__main__": dynamically
         main_start = None
         for i, line in enumerate(all_lines):
-            if 'if __name__' in line and '"__main__"' in line and ':' in line:
+            if "if __name__" in line and '"__main__"' in line and ":" in line:
                 main_start = i
                 break
         if main_start is None:

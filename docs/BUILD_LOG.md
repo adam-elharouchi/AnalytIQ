@@ -292,3 +292,74 @@ Suite: **1017 passed, 10 skipped, 0 failed.**
 Existing profiles keep their null `display_name`; students can set it through
 `PUT /api/v1/student/profile`. Not worth a backfill for a field the student
 owns anyway.
+
+---
+
+## 2026-11-24 — Phase 2: extraction
+
+**Built.** Scanned pages become editable text with page numbers.
+
+| File | What it is |
+|---|---|
+| `prompts/extract_page.v1.md`, `extract_pdf.v1.md` | versioned prompts on disk, so a change is a reviewable diff |
+| `services/student/provider.py` | the provider interface: `extract_page`, `extract_pdf`, retry, fallback, circuit breaker |
+| `services/student/extract.py` | the three paths and the text-layer decision |
+| `services/student/usage.py` | daily page limit and monthly cap, both failing closed |
+| `workers/student_tasks.py` | the extract job on its own `student_extract` queue |
+| `blueprints/student.py` | `POST …/extract`, `GET …/status`, `PUT …/pages/<id>/text` |
+| `templates/student/`, `static/css/student.css`, `static/js/student-*.js` | the first student screens |
+
+**No new dependencies.** `pypdf` was already pinned, and handing a scanned PDF
+straight to the model avoided adding PyMuPDF or poppler to rasterise pages.
+
+**Tests: 1105 passed, 10 skipped, 0 failed.** 68 new. The cost decision is
+stated as a test that asserts the provider is *not called* for a text-layer
+PDF, which is the only way to express "this must stay free".
+
+Fixtures worth noting: the text-layer PDF is hand-built with a correct xref and
+`%%EOF`, because a truncated one is rejected by pypdf and would silently test
+the scanned path instead — the exact distinction under test. The first attempt
+did precisely that and was caught.
+
+**What broke, and how it was caught.**
+
+1. *A garbled character and an argument-order bug* in the first draft of
+   `provider.py`: the signature was `(model, prompt, …)` but the call site
+   passed `prompt` positionally and `model` by keyword, so every call would
+   have raised `TypeError`. Caught by parsing the file before running it.
+2. *Schema validation did not trigger the fallback.* A test expected
+   `ProviderUnavailable` and got `ProviderBadResponse`. The test's expectation
+   was wrong but its instinct was right: validation ran after
+   `call_with_fallback` returned, so a primary model answering `{"pages": []}`
+   doomed the job without the fallback ever being tried. Fixed in the code, not
+   the test → D-017.
+3. *A dead `escapeHtml` that tripped a security guard.*
+   `tests/unit/test_escape_html_attribute_safety.py` pins that every copy of
+   that helper escapes double quotes — it exists because of a real stored-XSS
+   fix. The copy written here lacked the `&quot;` replace and was not even
+   used. Removed, and the one interpolated `innerHTML` on that screen replaced
+   with DOM construction, so the screen has no attribute-injection surface.
+4. *The "Pages" heading was overlapped by the drop zone.* Found by screenshotting
+   the page on an iPhone viewport rather than assuming it rendered. `.stu-drop`
+   is a `<label>`, which is `display: inline` by default, so its dashed border
+   wrapped around the heading instead of forming a box. One line.
+5. *A bandit MEDIUM finding on the new request call.* B113 at low confidence
+   could not resolve `timeout=timeout or config.GEMINI_TIMEOUT` — but it pointed
+   at a genuine hole: if both operands were falsy the expression is `None`, and
+   requests treats that as wait-forever. Resolved explicitly with a floor.
+6. *Two tests pinned behaviour this phase deliberately changed* — the async
+   default and the source-detail column list. Both updated with the reason
+   recorded, not quietly flipped.
+
+**Verified beyond the suite.** Both student screens were rendered in a real
+browser at iPhone width: no horizontal overflow at 320px, and the last card's
+Save button confirmed clickable above the fixed tab bar with
+`elementFromPoint`, not merely assumed from the CSS. Migrations still build a
+database from empty.
+
+**Deliberately not built.** Camera capture and the PWA shell (Phase 5).
+Generation (Phase 3) — the source goes `uploaded → extracting → ready`, and
+Phase 3 will insert `generating` between the last two.
+
+**Next.** Phase 3: chunking, generation, the source-quote validator, and the
+source deck screen.

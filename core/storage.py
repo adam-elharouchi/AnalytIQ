@@ -322,3 +322,19 @@ def delete_student_files(user_id):
     except Exception as e:
         logger.error("Error deleting student files for %s: %s", user_id, e)
         return -1
+
+
+def download_student_file(storage_path):
+    """Fetch one student file's bytes, for the extraction worker.
+
+    The worker needs the actual image or PDF to send to the model, and a signed
+    URL would mean a second round trip plus a URL that could outlive the job.
+    Returns bytes, or None if the object is missing.
+    """
+    if not supabase:
+        raise ValueError("Supabase client not initialized")
+    try:
+        return supabase.storage.from_(SUPABASE_BUCKET).download(storage_path)
+    except Exception as e:
+        logger.error("Error downloading student file %s: %s", storage_path, e)
+        return None

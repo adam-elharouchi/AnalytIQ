@@ -43,7 +43,9 @@ services:
     name: analytiq-worker
     env: python
     buildCommand: pip install -r requirements.txt
-    startCommand: celery -A workers.celery_app.celery_app worker --loglevel=info --concurrency=2
+    # -Q lists every queue this worker consumes. Without student_extract
+    # here, student scans would queue forever with no worker reading them.
+    startCommand: celery -A workers.celery_app.celery_app worker --loglevel=info --concurrency=2 -Q celery,pdf_processing,ai_tasks,emails,student_extract
     envVars:
       - key: PYTHON_VERSION
         value: "3.11.9"

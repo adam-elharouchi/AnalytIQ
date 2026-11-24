@@ -304,3 +304,87 @@ student data at request time.
 both the role and the setting are transaction-scoped, so a connection returned
 to the pool carries neither to the next borrower. Verified in
 `tests/integration/test_student_isolation.py`, which checks exactly that.
+
+---
+
+## D-016 — Three extraction paths, and a PDF with a text layer never reaches a model
+**Date:** 2026-11-24 · **Phase:** 2 · **Decided by:** Claude Code
+
+**Decided.** Extraction picks a path from what was actually uploaded:
+
+| Input | Path | AI cost |
+|---|---|---|
+| PDF with a text layer | `pypdf`, page by page | **zero** |
+| Page photos | one vision call per page | one call/page |
+| PDF without a text layer | the PDF itself to the model | one call/source |
+
+A page counts as having text only if it carries more than 40 non-whitespace
+characters, and a PDF only if at least half its pages do — a scanner's
+watermark or page number is not a text layer.
+
+**Alternatives.** One vision call per page for everything, which is what spec
+§8.1 describes. Rasterising scanned PDF pages locally with PyMuPDF or poppler
+and sending images.
+
+**Why.** Extraction is the dominant cost of the product and the budget is ~$50
+a month (D-007). A lecture deck exported to PDF — the common case for the
+business and finance students this launches with — costs nothing on the first
+path. Sending the PDF itself on the third path avoids adding PyMuPDF or
+poppler purely to turn pages into images, so **Phase 2 adds no new Python or
+system dependencies at all**. The text-layer path invents no headings,
+formulas or tables, because the text layer carries no structure and guessing
+it would be the made-up data spec §5.2 exists to prevent.
+
+---
+
+## D-017 — Schema validation runs inside the retry loop, not after it
+**Date:** 2026-11-24 · **Phase:** 2 · **Decided by:** Claude Code
+
+**Decided.** `call_with_fallback()` takes a `validate` callback that runs on
+the parsed response *inside* the per-model retry loop, so a syntactically valid
+but unusable answer counts as a failure and triggers retry and fallback.
+
+**Alternatives.** Validate after the call returns, which is where the check
+started.
+
+**Why.** Caught by a test. With validation outside the loop, a primary model
+answering `{"pages": []}` once failed the whole job without the fallback model
+ever being tried — the provider interface would have looked like it had a
+fallback while not using it in one of the cases it exists for. The distinction
+matters because "the model is unreachable" and "the model replied with
+nonsense" need the same response: try the other one.
+
+---
+
+## D-018 — FEATURE_ASYNC_TASKS defaults on, and CI runs with it on
+**Date:** 2026-11-24 · **Phase:** 2 · **Decided by:** Adam
+
+**Decided.** The flag defaults to `True`, and CI sets it `True`.
+
+**Alternatives.** Force async for student tasks only and leave the global
+default off.
+
+**Why.** A 20-page scan cannot run inside a request (spec §5.5). The professor
+product is frozen, so flipping it globally has no live blast radius. CI
+previously ran with it off, which meant the configuration that ships was less
+exercised than the one under test — the kind of gap that produces a failure
+only in production. `tests/unit/test_zz_app_reload.py` pinned the old default
+and was updated with the reason rather than deleted.
+
+---
+
+## D-019 — Student extraction gets its own Celery queue
+**Date:** 2026-11-24 · **Phase:** 2 · **Decided by:** Claude Code
+
+**Decided.** `workers/student_tasks.py` routes to a `student_extract` queue,
+and every worker command now names its queues explicitly with `-Q`.
+
+**Alternatives.** Reuse the existing `ai_tasks` queue.
+
+**Why.** A backlog of student scans should not sit behind professor work, and
+the queue's concurrency is the natural throttle on AI spend. The `-Q` part is
+a bug fix as much as a decision: the worker was started with no `-Q`, so it
+consumed only the default queue, and the existing routes to `pdf_processing`,
+`ai_tasks` and `emails` had **no listener at all**. That was invisible because
+`FEATURE_ASYNC_TASKS` was off, so nothing was ever enqueued — but D-018 turns
+it on, at which point a routed task with no consumer would simply never run.
