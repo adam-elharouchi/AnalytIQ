@@ -488,3 +488,49 @@ the student grid (D-027).
 
 **Next.** Phase 4b: problem-mode scan with the frame, SymPy verification,
 try-it-first, and similar problems.
+
+---
+
+## 2026-11-24 — Two domains, one deployment
+
+**Built.** `myanalytiq.org` becomes an institutional page; `myanalytiq.com`
+stays the product.
+
+| File | What it is |
+|---|---|
+| `core/factory.py` | `register_marketing_host` — Host-header routing |
+| `templates/marketing.html`, `static/css/marketing.css`, `static/js/marketing.js` | the page |
+| `config.py`, `.env.example` | `MARKETING_HOST`, `APP_HOST` |
+
+Rules: `/` serves the page, `/static/*` is served normally so the page has its
+CSS, everything else redirects to the same path on the app host. Inactive
+unless the Host header matches, so local development, the tests and Render's
+own `*.onrender.com` hostname are untouched.
+
+**Why redirect rather than serve both.** The JWT is in `localStorage`, which is
+per-origin. A student signed in on `.org` is signed out the instant a link
+moves them to `.com`, with nothing to explain it. One origin for the app.
+
+**Tests: 1335 passed, 10 skipped, 0 failed.** 19 new, which care as much about
+what is *not* served on `.org` as what is.
+
+**What broke, and how it was caught.**
+
+1. *The support email rendered dark-on-dark.* Inline links in the page
+   inherited a global `a` colour written for light surfaces, so
+   `support@myanalytiq.org` was legible only by selecting it. Found by
+   rendering the page; the markup gave no hint.
+2. *A 301 on a POST drops the body.* Not a bug that appeared — one caught
+   while writing the test for it. A browser downgrades a 301'd POST to a GET,
+   so a form aimed at `.org` would arrive stripped of its payload. Non-GET
+   methods now get 308.
+
+**A correction to something stated earlier in this session.** I described the
+password-reset URL in `blueprints/auth.py` as hardcoded to `.com`. It is not:
+it prefers `config.FRONTEND_URL` and only falls back to a literal when that is
+unset *and* the host is `onrender.com`. The behaviour was already correct.
+
+**Not done here, and cannot be.** GoDaddy forwards `.org` to `.com` today. The
+forward must be replaced with DNS pointing at the Render service, and `.org`
+added to the service's custom domains, before any of this is reachable. That
+is in Adam's GoDaddy and Render accounts, not in this repository.

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AnalytIQ — turn your own course material into practice</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description"
+        content="AnalytIQ turns a student's own slides, notes or textbook pages into flashcards and practice exercises, with every card traceable to the page it came from." />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <!-- Same token layer as the product, so the two domains look like one
+       company. This page adds no colours of its own. -->
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <link rel="stylesheet" href="/static/css/marketing.css" />
+</head>
+<body class="mk-body">
+  <header class="mk-header">
+    <a class="mk-brand" href="/">
+      <span class="logo-analyt">Analyt</span><span class="logo-iq">IQ</span>
+    </a>
+    <a class="mk-cta" href="https://myanalytiq.com">Open the app</a>
+  </header>
+
+  <main>
+    <section class="mk-hero">
+      <h1>Study from your own material, not someone else's deck.</h1>
+      <p class="mk-lede">
+        Students photograph their slides, notes or a textbook page. AnalytIQ turns them into
+        flashcards and practice exercises — and every single one shows the sentence on the page
+        it came from.
+      </p>
+      <div class="mk-actions">
+        <a class="mk-btn mk-btn--primary" href="https://myanalytiq.com">Open AnalytIQ</a>
+        <a class="mk-btn mk-btn--ghost" href="#how">How it works</a>
+      </div>
+    </section>
+
+    <section class="mk-section" id="how">
+      <h2>How it works</h2>
+      <ol class="mk-steps">
+        <li>
+          <h3>Scan</h3>
+          <p>Photograph several pages, or upload a PDF. A lecture deck exported to PDF is read
+             without any AI at all, so it costs nothing.</p>
+        </li>
+        <li>
+          <h3>Check</h3>
+          <p>The extracted text appears beside each page, editable. Anything the reader was
+             unsure about is flagged for the student to confirm before anything is built from it.</p>
+        </li>
+        <li>
+          <h3>Practise</h3>
+          <p>Flashcards and exercises, scheduled by a spaced-repetition algorithm. Multiple choice
+             and numeric answers are marked by code, not by a language model.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="mk-section mk-grounding">
+      <h2>Every card can be traced to a page</h2>
+      <p>
+        The failure mode of AI study tools is confident invention. AnalytIQ stores the exact
+        sentence each card came from and checks it, in code, against the student's own page.
+        Anything that cannot be traced is discarded before the student sees it — and they are
+        told how many were dropped.
+      </p>
+      <p class="mk-note">
+        The check is exact on words. A card drawn from "accepted when NPV is <em>greater</em> than
+        zero" cannot be reworded to "<em>less</em> than zero" and still pass, which is the sort of
+        near-miss a similarity score would wave through.
+      </p>
+    </section>
+
+    <section class="mk-section">
+      <h2>For universities</h2>
+      <p>
+        AnalytIQ began as a grading and analytics platform used by professors at Hult, with LTI 1.3
+        integration and per-institution tenancy. That foundation — accounts, roles, auditing and a
+        sandboxed code grader — is what the student app is built on.
+      </p>
+      <p>
+        If you are evaluating AnalytIQ for a department or a cohort, get in touch:
+        <a href="mailto:support@myanalytiq.org">support@myanalytiq.org</a>.
+      </p>
+    </section>
+  </main>
+
+  <footer class="mk-footer">
+    <span>&copy; <span id="mk-year">2026</span> AnalytIQ</span>
+    <nav>
+      <a href="https://myanalytiq.com/terms">Terms</a>
+      <a href="https://myanalytiq.com/privacy">Privacy</a>
+      <a href="mailto:support@myanalytiq.org">Contact</a>
+    </nav>
+  </footer>
+
+  <script src="/static/js/marketing.js"></script>
+</body>
+</html>

@@ -555,3 +555,38 @@ keep the frozen professor product undisturbed. The caution was right; the
 consequence — three phases of work reachable only by typing a URL — was not.
 One additive card in the student branch of the grid fixes it without touching
 `base.html` or the professor pages.
+
+---
+
+## D-028 — Two domains, one deployment: .org is the front door, .com is the product
+**Date:** 2026-11-24 · **Phase:** 4 · **Decided by:** Adam
+
+**Decided.** `myanalytiq.org` serves a static institutional page; `myanalytiq.com`
+serves the application. Both are the same Render service: `core/factory.py`
+routes on the `Host` header. Every path on `.org` except `/` and `/static/*`
+redirects to the same path on `.com` — 301 for GET, 308 for anything else.
+
+**Alternatives.** Keep the GoDaddy forward (what was there). Put the frozen
+professor product on `.org`. Two Render services.
+
+**Why.** Adam's call to give the domains different jobs. The implementation is
+shaped by one fact: the JWT lives in `localStorage`, which is per-origin. A
+student signed in on `.org` would be silently signed out the moment any link
+moved them to `.com`, and nothing in the product would explain why. Redirecting
+everything keeps exactly one origin for the app, which removes that failure
+mode rather than documenting it.
+
+One service rather than two because a second deployment costs real money
+against a ~$50/month budget, for a page that is four sections of static HTML.
+
+308 for non-GET because a browser downgrades a 301'd POST to a GET and drops
+the body — a form aimed at the wrong host would fail with nothing in the
+response to say why.
+
+Serving the frozen professor product on `.org` was rejected: it has no users,
+and it would freeze a dead product into the infrastructure, leaving a domain
+pointing at nothing the day it is deleted.
+
+**Still to do by hand:** GoDaddy currently forwards `.org` to `.com`. That
+forward has to be replaced with DNS pointing at the app for any of this to
+take effect.
