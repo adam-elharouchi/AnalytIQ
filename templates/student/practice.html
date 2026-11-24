@@ -1,0 +1,35 @@
+{% extends "student/_base.html" %}
+{% block title %}Practice{% endblock %}
+{% block heading %}Practice{% endblock %}
+{% block tab_sources %}aria-current="page"{% endblock %}
+
+{% block content %}
+<div id="stu-error" class="stu-error" hidden></div>
+
+<div id="practice-card" class="stu-card" hidden>
+  <div class="stu-meta" id="practice-count"></div>
+  <div id="practice-prompt" style="margin-top:0.75rem;font-size:var(--font-size-lg)"></div>
+  <div id="practice-answer" style="margin-top:1rem"></div>
+
+  <button id="practice-submit" class="stu-btn stu-btn--primary stu-btn--block" style="margin-top:1rem">
+    Check answer
+  </button>
+
+  <div id="practice-feedback" hidden style="margin-top:1rem">
+    <div id="practice-verdict"></div>
+    <div id="practice-explanation" class="stu-meta" style="margin-top:0.5rem"></div>
+    <div id="practice-quote" class="stu-meta" style="margin-top:0.75rem;border-left:2px solid var(--border-color);padding-left:0.6rem"></div>
+    <button id="practice-next" class="stu-btn stu-btn--primary stu-btn--block" style="margin-top:1rem">Next</button>
+  </div>
+</div>
+
+<div id="practice-done" class="stu-empty" hidden>
+  <div class="stu-card__title">Quiz finished</div>
+  <p class="stu-meta" id="practice-score" style="margin-top:0.5rem"></p>
+  <a class="stu-btn stu-btn--ghost" href="/student/home" style="margin-top:1rem">Back home</a>
+</div>
+
+<div id="practice-empty" class="stu-empty" hidden>Nothing to practise yet.</div>
+{% endblock %}
+
+{% block scripts %}<script src="/static/js/student-practice.js?v=1"></script>{% endblock %}

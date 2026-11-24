@@ -13,6 +13,17 @@
    for a phone. These are new layouts on the shared token layer, not a retrofit.
    =========================================================================== */
 
+/* --- The [hidden] attribute must actually hide -----------------------------
+   The UA stylesheet gives [hidden] display:none, but any author rule that
+   sets display beats it — and .stu-btn is inline-flex, .stu-pill is
+   inline-block. Without this, every element these screens hide by setting
+   .hidden = true stays on screen: "Show answer" sat next to the rating
+   buttons it was supposed to be replaced by. Found by screenshotting the
+   review session, not by reading the markup. */
+[hidden] {
+  display: none !important;
+}
+
 /* --- Shell ---------------------------------------------------------------
    100dvh, not 100vh: on iOS Safari the toolbar collapses on scroll and a vh
    unit leaves a gap at the bottom of a fixed layout.

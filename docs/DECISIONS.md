@@ -473,3 +473,85 @@ between a correction being free and a correction being discouraged. The
 protection rule matters more than it looks: there is no review state until
 Phase 4, but adding it afterwards — once students have streaks — is how you
 lose their data. The rule goes in before there is anything to lose.
+
+---
+
+## D-024 — FSRS via the `fsrs` package, with SM-2 implemented rather than promised
+**Date:** 2026-11-24 · **Phase:** 4 · **Decided by:** Claude Code
+
+**Decided.** Scheduling uses FSRS through the `fsrs` package (pinned
+`>=6.3.3,<7.0.0`) — the first new dependency since Phase 1. The spec names
+SM-2 as the fallback "if it causes trouble"; it is written out in
+`services/student/scheduling.py` and runs whenever FSRS is unavailable *or
+raises*, not only when it is uninstalled.
+
+**Alternatives.** SM-2 only, avoiding the dependency. FSRS with no fallback.
+
+**Why.** FSRS is what the spec asks for and what the open-source ecosystem has
+converged on. But a scheduler is on the critical path of the one thing that
+brings a student back tomorrow, so "the library threw" must not mean "no
+review today". The fallback is tested against the same two invariants as the
+primary path, because it is the path least likely to be noticed if it breaks.
+
+Note the package is `fsrs`, not `py-fsrs` as the spec writes it.
+
+---
+
+## D-025 — Two scheduling invariants are tested, not assumed
+**Date:** 2026-11-24 · **Phase:** 4 · **Decided by:** Claude Code (spec §12)
+
+**Decided.** Every scheduler path is held to: **Again comes back sooner than
+Good**, and **a due date never moves backwards**. Both are asserted across new,
+learning and mature cards, against FSRS and against SM-2. `review()` also
+clamps a past due date defensively, so even a misbehaving scheduler cannot
+produce the loop.
+
+**Why.** These are the two failures that would be invisible in a demo and
+corrosive in use. If the first inverts, the app postpones what you failed and
+re-asks what you knew — it teaches backwards. If the second breaks, a reviewed
+card lands back in today's queue and the session never ends. Neither throws an
+error; both just quietly make the product worse, which is exactly the kind of
+thing that needs a test rather than a careful reading.
+
+---
+
+## D-026 — Practice is graded in code, and the answer is never in the page
+**Date:** 2026-11-24 · **Phase:** 4 · **Decided by:** Claude Code
+
+**Decided.** Multiple choice is an exact match on the normalised option;
+numeric is within the exercise's stored tolerance. Both run in code with no
+model call and record `graded_by: "code"`. `GET /practice` deliberately does
+not send `correct_answer`; it is revealed by the grading response, after the
+student has submitted.
+
+Numeric parsing is forgiving about *formatting* — `1,250.50`, `$1250.5`,
+`1250.5%`, `(1250.5)` — and strict about the value.
+
+**Alternatives.** Grade everything with the model, as the professor product's
+AI grader does for free-text code. Send the answers with the questions and
+grade client-side.
+
+**Why.** This is the carried-over principle Phase 0 recommended keeping:
+deterministic first, AI only where code cannot decide. It also makes practice
+free to run, which matters at a ~$50/month budget. Forgiving the formatting is
+the difference between marking finance and marking typing. Withholding the
+answer until submission is simply so it is not readable in devtools.
+
+Short answers stay unscored until Phase 4c (D-011) — recorded, not guessed at,
+so the attempt survives to be graded later.
+
+---
+
+## D-027 — A Study card on the home page
+**Date:** 2026-11-24 · **Phase:** 4 · **Decided by:** Adam (reported it), Claude Code (fix)
+
+**Decided.** The student grid on `templates/index.html` gains a Study card
+linking to `/student/home`.
+
+**Why.** Adam opened the site after Phase 3 shipped and could not see any of
+it. Nothing was broken: the student app had never been linked from anywhere,
+because every phase deliberately avoided touching the shared navigation to
+keep the frozen professor product undisturbed. The caution was right; the
+consequence — three phases of work reachable only by typing a URL — was not.
+One additive card in the student branch of the grid fixes it without touching
+`base.html` or the professor pages.
