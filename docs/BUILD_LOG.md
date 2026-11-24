@@ -534,3 +534,92 @@ unset *and* the host is `onrender.com`. The behaviour was already correct.
 forward must be replaced with DNS pointing at the Render service, and `.org`
 added to the service's custom domains, before any of this is reachable. That
 is in Adam's GoDaddy and Render accounts, not in this repository.
+
+---
+
+# 2026-11-24 — Phase 4b: solve mode
+
+Photograph one problem, get a worked solution where every number was computed
+by SymPy rather than written by the model.
+
+| File | What it is |
+|---|---|
+| `migrations/020_student_solution_notes.sql` | `steps_total`, `steps_verified`, `unverified_reason`, two indexes |
+| `services/student/solve.py` | screening, parsing, child-process evaluation, the verdict |
+| `services/student/finance.py` | NPV, IRR, annuities, descriptive stats, regression, probability |
+| `prompts/solve_problem.v1.md` | the prompt, whose main job is "never state a computed value" |
+| `services/student/provider.py` | `solve_problem`, `normalise_solve` |
+| `workers/student_tasks.py` | the `solve_problem` Celery task |
+| `blueprints/student.py` | five routes under `/api/v1/student` |
+| `templates/student/solve.html`, `static/js/student-solve.js`, `static/css/student.css` | the screen |
+
+**The contract.** The model returns `{"explain": ..., "expression": ...}` and
+has no field for a value. Code computes every number. A `result` the model
+sends anyway is stripped in the provider, before anything else sees it
+(D-029). Three outcomes, all shown: verified, verified-with-the-AI-corrected,
+and unverified with the failing step named (D-030).
+
+**Tests: 1473 passed, 12 skipped, 0 failed** (1,464 → 1,473 after the last
+fix; 1335 before this phase). 138 new across five files. `black` clean under
+the CI-pinned 23.12.1, `bandit --severity-level medium` zero, and zero bandit
+findings at *any* severity in the two new modules.
+
+**What broke, and how it was caught.**
+
+1. *The whole page scrolled sideways on a phone.* Found by screenshotting, as
+   in Phase 4 — the tests were green and said nothing. `.stu-steps` is a grid,
+   and a grid item's default `min-width: auto` means min-content, which for
+   `white-space: pre` is the entire expression. The item refused to shrink, so
+   `overflow-x: auto` never engaged and the *page* widened instead. Measured
+   400px of content in a 390px viewport. Fixed with `min-width: 0` plus
+   wrapping rather than scrolling, which is the better phone interaction
+   anyway. Then measured every other student screen to check it was not
+   systemic: all seven at zero overflow.
+2. *`0.0970102574032726 = 0.0970102574`.* The formatter appended a rounded
+   decimal beside the exact form — right for `sqrt(2) = 1.414213562`, absurd
+   for a value that was already a decimal, where it prints the same number
+   twice and reads like an equation. Now rounded in place when the exact form
+   is already plain. Also found by looking, not by testing.
+3. *`solve()` results compared as strings.* The engine computed `[2, 3]`, the
+   model wrote "x = 2 or x = 3", and the mismatch notice fired on a correct
+   answer. A solution set is not a single number, so rule 1 of the comparison
+   did not apply and it fell through to string folding. Added the rule for
+   "has numbers but is not one".
+4. *`9.7%` versus `0.097`.* Same comparison, a units convention rather than an
+   arithmetic disagreement. Handled explicitly — a number followed by `%` also
+   counts as itself over 100 — rather than by loosening the tolerance to a
+   factor of 100. Separately, the tolerance went from 1e-6 to 1e-3, because a
+   model writing "about 9.7%" against a computed 0.0970102574 would otherwise
+   fire the correction notice on nearly every rate problem. Safe in this one
+   place: the comparison decides whether to show a *note*, never which number
+   to show.
+5. *`black` locally is 26.5.1; CI pins 23.12.1.* The `black` on PATH is not
+   the installed package — `python -m black` is, which is also what CI runs.
+   The first formatting pass used the wrong one and introduced changes 23.12.1
+   disagrees with. This is the third time a local-versus-CI version gap has
+   caused a real discrepancy in this project (3.13 vs 3.11, PG16 vs PG14, now
+   black). Checked with the pinned version afterwards: clean.
+6. *Bandit B110 on a bare `except: pass`.* In the child's `finally`, closing
+   the pipe. Swallowing is correct there — nothing may stop the child reaching
+   `os._exit` — but the bare form said nothing about why. Replaced with
+   `contextlib.suppress(OSError)` and a comment.
+
+**Verified rather than assumed.** The hard timeout was tested against a
+genuinely pathological integral at a 3s budget: the deadline held at 3.0s and
+step 1's result survived. The injection suite runs sixteen attacks, including
+the no-imports-needed `__class__.__bases__` walk, and one test deliberately
+bypasses the screener to prove the empty-`global_dict` layer holds on its own.
+Integration tests ran against a real Postgres from an empty database, so
+migration 020 is proven to apply, and the RLS tests select the new columns
+with no WHERE clause and still get nothing back.
+
+**Known limits, stated rather than hidden.** The answer comparison is shallow
+by design: it parses numbers out of the model's prose, not mathematics. A
+model that writes a computed value into its `explain` text is asked not to by
+the prompt, and nothing in code can stop it — that prose is displayed as
+prose, with "Nothing to compute in this step" beneath it. Local Postgres is 16
+and CI is 14, so CI remains the authority on the migration.
+
+**Not in this phase.** Short-answer rubric grading (D-011), an interactive
+"try it yourself", and checking a student's own handwritten working. Those are
+Phase 4c.

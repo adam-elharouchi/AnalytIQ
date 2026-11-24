@@ -182,6 +182,13 @@ STUDENT_CONFIDENCE_THRESHOLD = float(os.getenv("STUDENT_CONFIDENCE_THRESHOLD", 0
 STUDENT_DAILY_PAGE_LIMIT = int(os.getenv("STUDENT_DAILY_PAGE_LIMIT", 30))
 STUDENT_MONTHLY_PAGE_CAP = int(os.getenv("STUDENT_MONTHLY_PAGE_CAP", 5000))
 
+# Solve mode (spec §8.5, Phase 4b). SymPy can take arbitrarily long on a
+# pathological integral, so every solution's expressions are evaluated in a
+# child process under this wall-clock budget, shared across all its steps.
+# Raising it does not make more problems solvable; it makes a stuck one hold a
+# worker slot for longer. 20s is comfortably above a normal solve (<1s).
+STUDENT_SOLVE_TIMEOUT_SECONDS = float(os.getenv("STUDENT_SOLVE_TIMEOUT_SECONDS", 20.0))
+
 # Test/staging switch: makes the primary model fail so the fallback path can be
 # exercised against the real API, not only against mocks. Never set in
 # production — config.validate() rejects it there.

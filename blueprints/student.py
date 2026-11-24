@@ -1345,3 +1345,200 @@ def _page_owner(page_id):
         return row[0] if row else None
     finally:
         cur.close()
+
+
+# ---------------------------------------------------------------------------
+# Solve mode (spec §8.5, Phase 4b)
+# ---------------------------------------------------------------------------
+
+
+def _solution_json(row):
+    """One solution row as the UI wants it.
+
+    `steps` comes back from psycopg2 already decoded (JSONB), but a row written
+    before this phase, or by hand, can hold a string — so it is coerced rather
+    than assumed.
+    """
+    import json
+
+    steps = row[3]
+    if isinstance(steps, str):
+        try:
+            steps = json.loads(steps)
+        except ValueError:
+            steps = []
+
+    return {
+        "id": row[0],
+        "source_id": row[1],
+        "problem": row[2],
+        "steps": steps or [],
+        "computed_answer": row[4],
+        # `ai_answer` is deliberately included: the student can see what the
+        # model claimed when it disagreed with the engine. Hiding it would make
+        # the correction notice unverifiable from the outside.
+        "ai_answer": row[5],
+        "verified": bool(row[6]),
+        "method": row[7],
+        "mismatch": bool(row[8]),
+        "steps_total": row[9] or 0,
+        "steps_verified": row[10] or 0,
+        "unverified_reason": row[11],
+        "created_at": row[12].isoformat() if row[12] else None,
+    }
+
+
+_SOLUTION_COLUMNS = (
+    "id, source_id, problem_latex, steps, computed_answer, ai_answer, verified, "
+    "method, mismatch_logged, steps_total, steps_verified, unverified_reason, created_at"
+)
+
+
+@bp.route(f"{API}/sources/<source_id>/solve", methods=["POST"])
+@csrf_exempt
+@require_auth
+@rate_limit("60 per hour")
+def start_solve(source_id):
+    """Queue a solve for a photographed problem. Returns 202 with a job id.
+
+    Only for a source created with ``mode='problem'``. Pointing this at a
+    20-page lecture scan would read one page, charge for it and return a
+    solution to whatever happened to be on it — so it is refused rather than
+    quietly doing something useless.
+    """
+    with student_cursor() as cur:
+        cur.execute(
+            "SELECT mode, status FROM student_sources WHERE id = %s",
+            (source_id,),
+        )
+        source = cur.fetchone()
+        if source is None:
+            return _bad("Source not found", 404)
+        if source[0] != "problem":
+            return _bad("Solve mode needs a source created with mode 'problem'", 409)
+
+        cur.execute(
+            "SELECT id FROM student_jobs WHERE source_id = %s AND type = 'solve' "
+            "AND status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1",
+            (source_id,),
+        )
+        running = cur.fetchone()
+        if running:
+            # Idempotent, same as extraction: a double tap joins the job in
+            # flight instead of paying for the same photo twice.
+            return jsonify({"job_id": running[0], "status": "already running"}), 202
+
+        cur.execute(
+            "SELECT count(*) FROM student_source_pages WHERE source_id = %s",
+            (source_id,),
+        )
+        if int(cur.fetchone()[0]) == 0:
+            return _bad("Upload a photo of the problem first", 409)
+
+        try:
+            usage.check_allowance(cur, g.user_id, 1)
+        except usage.UsageLimitExceeded as exc:
+            return jsonify({"error": str(exc), "scope": exc.scope, "limit": exc.limit}), 429
+
+        cur.execute(
+            "INSERT INTO student_jobs (user_id, source_id, type, status) "
+            "VALUES (%s, %s, 'solve', 'queued') RETURNING id",
+            (g.user_id, source_id),
+        )
+        job_id = cur.fetchone()[0]
+        cur.execute(
+            "UPDATE student_sources SET status = 'solving', "
+            "updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+            (source_id,),
+        )
+
+    from workers.student_tasks import solve_problem
+
+    if config.FEATURE_ASYNC_TASKS:
+        solve_problem.delay(g.user_id, source_id, job_id)
+    else:
+        logger.warning("FEATURE_ASYNC_TASKS is off; solving synchronously")
+        solve_problem(g.user_id, source_id, job_id)
+
+    return jsonify({"job_id": job_id, "status": "queued"}), 202
+
+
+@bp.route(f"{API}/sources/<source_id>/solve/status", methods=["GET"])
+@require_auth
+def solve_status(source_id):
+    """Progress for the solving screen, with the solution id once it exists."""
+    with student_cursor(commit=False) as cur:
+        cur.execute("SELECT id FROM student_sources WHERE id = %s", (source_id,))
+        if cur.fetchone() is None:
+            return _bad("Source not found", 404)
+
+        cur.execute(
+            "SELECT status, error FROM student_jobs WHERE source_id = %s AND type = 'solve' "
+            "ORDER BY created_at DESC LIMIT 1",
+            (source_id,),
+        )
+        job = cur.fetchone()
+
+        cur.execute(
+            "SELECT id, verified, steps_verified, steps_total FROM student_solutions "
+            "WHERE source_id = %s ORDER BY created_at DESC LIMIT 1",
+            (source_id,),
+        )
+        solution = cur.fetchone()
+
+    return jsonify(
+        {
+            "status": (job[0] if job else "none"),
+            "error": (job[1] if job else None),
+            "solution_id": (solution[0] if solution else None),
+            "verified": (bool(solution[1]) if solution else None),
+            "steps_verified": (solution[2] if solution else None),
+            "steps_total": (solution[3] if solution else None),
+        }
+    )
+
+
+@bp.route(f"{API}/solutions/<solution_id>", methods=["GET"])
+@require_auth
+def get_solution(solution_id):
+    """One verified (or explicitly unverified) solution."""
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            f"SELECT {_SOLUTION_COLUMNS} FROM student_solutions WHERE id = %s",
+            (solution_id,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return _bad("Solution not found", 404)
+    return jsonify(_solution_json(row))
+
+
+@bp.route(f"{API}/solutions", methods=["GET"])
+@require_auth
+def list_solutions():
+    """Recent solutions, newest first. The solve screen opens on this."""
+    try:
+        limit = min(max(int(request.args.get("limit", 20)), 1), 50)
+    except (TypeError, ValueError):
+        limit = 20
+
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            f"SELECT {_SOLUTION_COLUMNS} FROM student_solutions "
+            "ORDER BY created_at DESC LIMIT %s",
+            (limit,),
+        )
+        rows = cur.fetchall()
+    return jsonify({"solutions": [_solution_json(row) for row in rows]})
+
+
+@bp.route(f"{API}/solutions/<solution_id>", methods=["DELETE"])
+@csrf_exempt
+@require_auth
+def delete_solution(solution_id):
+    """Throw one solution away. The photo it came from is left alone."""
+    with student_cursor() as cur:
+        cur.execute("DELETE FROM student_solutions WHERE id = %s", (solution_id,))
+        if cur.rowcount == 0:
+            return _bad("Solution not found", 404)
+    return jsonify({"deleted": solution_id})
