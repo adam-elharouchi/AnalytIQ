@@ -5,6 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AnalytIQ – The Executable Syllabus</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+
+  <!-- Installable app (spec §5.3). This page is the public front door, so it
+       is where most people will use Add to Home Screen — and iOS reads the
+       manifest from whatever page that happens on. Without these tags, adding
+       myanalytiq.com to a home screen produced a Safari bookmark back to this
+       marketing page rather than the app. The manifest's start_url is
+       /student/home, so the icon opens the student app wherever it was added
+       from (docs/DECISIONS.md D-038).
+
+       apple-touch-icon and the apple-* meta tags are separate from the
+       manifest because iOS takes the home-screen icon and title from these,
+       not from the manifest's icons array.
+
+       No theme-color here on purpose: the manifest carries #111827 for the
+       installed app, while this page is light and a dark meta theme-color
+       would tint Safari's toolbar against it. -->
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="AnalytIQ" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:wght@400;500&family=Sora:wght@300;400;500;600;700&display=swap" rel="stylesheet" />

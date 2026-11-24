@@ -89,9 +89,9 @@ class TestServiceWorkerSafety:
         """cache.addAll is all-or-nothing: one 404 and nobody gets a worker."""
         # Checked as a call, not as a substring: the comment above the
         # loop explains why addAll is avoided and mentions it by name.
-        assert not re.search(r"\bcache(s)?\.addAll\s*\(", sw_source), (
-            "addAll is being called; one 404 would fail the whole install"
-        )
+        assert not re.search(
+            r"\bcache(s)?\.addAll\s*\(", sw_source
+        ), "addAll is being called; one 404 would fail the whole install"
         assert "cache.add(url).catch" in sw_source
 
 
@@ -126,7 +126,8 @@ class TestManifest:
     def test_both_required_sizes_exist_in_both_purposes(self, manifest, size):
         for purpose in ("any", "maskable"):
             matching = [
-                i for i in manifest["icons"]
+                i
+                for i in manifest["icons"]
                 if i["sizes"] == size and purpose in i.get("purpose", "any")
             ]
             assert matching, f"no {size} icon with purpose {purpose}"
@@ -149,6 +150,103 @@ class TestManifest:
         assert 'rel="manifest"' in body
         assert "apple-touch-icon" in body
 
+    @pytest.mark.parametrize("path", ["/", "/login"])
+    def test_the_public_entry_pages_link_it(self, client, path):
+        """Reported from a real iPhone on 2026-11-24.
+
+        Adam added myanalytiq.com to his home screen and got a bookmark
+        back to the marketing page instead of the app. iOS reads the
+        manifest from the page you are standing on when you tap Add to
+        Home Screen, and until this fix only /student/* carried the link —
+        so the two pages a person is most likely to be on when they decide
+        to install, the landing page and sign-in, offered iOS nothing.
+
+        No manifest means no start_url and no display:standalone: Safari
+        falls back to a screenshot icon, the page title, and a tab with
+        browser chrome. The app looked like it did not install.
+        """
+        body = client.get(path).get_data(as_text=True)
+        assert 'rel="manifest"' in body, f"{path} offers iOS no manifest to install from"
+        assert "apple-touch-icon" in body, f"{path} has no home-screen icon"
+        assert "apple-mobile-web-app-title" in body, f"{path} has no home-screen name"
+
+    def test_the_professor_platform_does_not_link_it(self, client):
+        """The exclusion is deliberate, not an oversight.
+
+        start_url is /student/home. Putting the manifest in base.html would
+        be the obvious way to "finish the job" above, and it would mean a
+        professor who installs /home gets an icon that opens the student
+        app. Hence extra_head on /login rather than the shared base.
+        """
+        body = client.get("/home").get_data(as_text=True)
+        assert 'rel="manifest"' not in body, (
+            "the professor platform links the manifest, so installing /home "
+            "would open the student app"
+        )
+
     def test_shortcuts_point_at_real_pages(self, manifest, client):
         for shortcut in manifest.get("shortcuts", []):
             assert client.get(shortcut["url"]).status_code == 200, shortcut["url"]
+
+
+class TestInstallOnIOS:
+    """The install card was invisible on every iPhone until 2026-11-24.
+
+    `beforeinstallprompt` is a Chromium API. Safari has never implemented it
+    and does not intend to — on iOS the install is Share → Add to Home
+    Screen, done by hand. Treating "no prompt fired" as "cannot install"
+    meant the card never appeared on the platform that is most of the
+    audience for a student phone app.
+
+    There is no JavaScript test runner in this repository, so this checks
+    the source the way test_escape_html_attribute_safety.py does. Weaker
+    than running it, and still enough to catch the regression where someone
+    collapses the two paths back into one.
+    """
+
+    def test_ios_is_detected_separately_from_the_install_prompt(self, sw_source):
+        with open(os.path.join(REPO_ROOT, "static/js/student-pwa.js"), encoding="utf-8") as fh:
+            pwa = fh.read()
+        assert (
+            "analytiqShouldExplainInstall" in pwa
+        ), "nothing distinguishes 'no prompt available' from 'cannot install'"
+        assert "iphone|ipad|ipod" in pwa.lower()
+        # iPadOS 13+ reports a desktop Safari UA; touch points give it away.
+        assert "maxTouchPoints" in pwa
+
+    def test_an_already_installed_app_is_not_told_to_install(self):
+        with open(os.path.join(REPO_ROOT, "static/js/student-pwa.js"), encoding="utf-8") as fh:
+            pwa = fh.read()
+        assert "standalone" in pwa
+
+    def test_the_settings_screen_carries_the_ios_instructions(self):
+        with open(
+            os.path.join(REPO_ROOT, "templates/student/settings.html"), encoding="utf-8"
+        ) as fh:
+            settings = fh.read()
+        assert "set-install-ios" in settings
+        assert "Add to Home Screen" in settings
+
+    def test_the_settings_script_shows_one_path_or_the_other(self):
+        with open(os.path.join(REPO_ROOT, "static/js/student-settings.js"), encoding="utf-8") as fh:
+            js = fh.read()
+        assert "analytiqShouldExplainInstall" in js
+        assert "installIos" in js
+
+
+class TestHealthReportsTheRealPool:
+    def test_the_pool_figures_come_from_config_not_a_literal(self, client):
+        """They said 25/2 while the real pool was 5/1 until 2026-11-24.
+
+        That is the one number you would look at while debugging "connection
+        pool exhausted", and it was five times too reassuring.
+        """
+        import config
+
+        body = client.get(
+            "/api/health/detail",
+            headers={"X-Test-User-ID": "u1", "X-Test-User-Role": "superadmin"},
+        ).get_json()
+        pool = body["services"]["database"]["connection_pool"]
+        assert pool["max_connections"] == config.DB_POOL_MAX_CONNECTIONS
+        assert pool["min_connections"] == config.DB_POOL_MIN_CONNECTIONS

@@ -1030,3 +1030,39 @@ The same reasoning produced `_ratio()` returning `None` rather than `0.0`
 when there is nothing to divide. "No data yet" and "zero per cent" are
 different facts, and a dashboard showing 0% for an empty pilot is lying in a
 way that looks like information.
+
+---
+
+## D-044 — The manifest goes on the public entry pages, not on the professor platform
+**Date:** 2026-11-24 · **Phase:** 5 (fix) · **Decided by:** Claude
+
+**Decided.** `landing.html` and `login.html` link the web app manifest and
+carry the `apple-touch-icon` / `apple-mobile-web-app-*` tags. `base.html`,
+which every professor page inherits, does not.
+
+**Why this came up.** Adam added `myanalytiq.com` to his iPhone home screen
+and got a Safari bookmark back to the marketing page instead of the app.
+iOS reads the manifest from whichever page you are standing on when you tap
+Add to Home Screen, and until now only `/student/*` linked it — so the two
+pages a person is most likely to be on when they decide to install offered
+iOS nothing to install. No manifest means no `start_url`, no
+`display: standalone`: a screenshot icon, the page title, and browser
+chrome. It looked like the install had simply not worked.
+
+**Why not base.html.** That is the obvious way to finish the job and it is
+wrong. `start_url` is `/student/home`, so a professor who installed `/home`
+would get an icon that opens the student app. Hence `extra_head` on the
+sign-in page rather than the shared base, and a test asserting `/home` does
+*not* link the manifest, so the shortcut stays closed.
+
+**Alternatives.** Put it in `base.html` and accept the professor case. Give
+the professor platform a second manifest with its own `start_url`. Leave it
+on `/student/*` only and tell people to install from inside the app.
+
+**Still open:** the three-URL problem underneath this. `myanalytiq.com` is
+the professor marketing page, `/home` is the professor platform and
+`/student/home` is the app, and `homeForCurrentUser()` sends any
+non-student account to `/home` (D-038). Installing now lands on the app
+wherever it was added from, but a signed-in professor-role account on a
+phone still arrives at the desktop platform. That is a product call, not a
+bug, and it is Adam's to make.
