@@ -45,6 +45,10 @@ def _set_job(cur, job_id, **fields):
         "started_at",
         "finished_at",
         "celery_task_id",
+        "items_generated",
+        "items_rejected",
+        "rejected_samples",
+        "page_ids",
     }
     sets, values = [], []
     for key, value in fields.items():
@@ -282,3 +286,265 @@ def _media_type_for(storage_path):
 def confidence_threshold():
     """Exposed so the API and the UI agree on what 'needs checking' means."""
     return config.STUDENT_CONFIDENCE_THRESHOLD
+
+
+# ---------------------------------------------------------------------------
+# Generation (Phase 3)
+# ---------------------------------------------------------------------------
+
+
+def _load_pages_for_generation(cur, source_id):
+    """Pages with their text, in order, shaped for the chunker."""
+    cur.execute(
+        """SELECT id, page_no, extracted_text, headings, user_edited, updated_at
+             FROM student_source_pages
+            WHERE source_id = %s AND extracted_text IS NOT NULL
+         ORDER BY page_no""",
+        (source_id,),
+    )
+    return [
+        {
+            "id": r[0],
+            "page_no": r[1],
+            "extracted_text": r[2],
+            "headings": r[3] or [],
+            "user_edited": r[4],
+            "updated_at": r[5],
+        }
+        for r in cur.fetchall()
+    ]
+
+
+def _pages_edited_since_last_generation(cur, source_id, pages):
+    """Pages the student corrected after the last successful generate run.
+
+    Regeneration is scoped to these (Adam's call, 2026-11-24: edits do
+    regenerate). Scoping keeps the cost proportional to the correction rather
+    than to the size of the source.
+    """
+    cur.execute(
+        """SELECT finished_at FROM student_jobs
+            WHERE source_id = %s AND type = 'generate' AND status = 'done'
+         ORDER BY finished_at DESC NULLS LAST LIMIT 1""",
+        (source_id,),
+    )
+    row = cur.fetchone()
+    if not row or not row[0]:
+        return []  # never generated: this is a first run, not a regeneration
+    last_run = row[0]
+    return [
+        p["id"]
+        for p in pages
+        if p["user_edited"] and p["updated_at"] and p["updated_at"] > last_run
+    ]
+
+
+def _protected_card_ids(cur, page_ids):
+    """Cards that regeneration must not replace.
+
+    Two kinds survive a regeneration:
+
+      * ones the student edited themselves — replacing those would throw away
+        their work to reinstate a model's wording;
+      * ones with review history — a card someone has been reviewing for three
+        weeks carries a schedule and a memory of it. There is no review state
+        until Phase 4, but the rule goes in now: retrofitting it once people
+        have streaks is how you lose their data.
+    """
+    if not page_ids:
+        return set()
+    cur.execute(
+        """SELECT c.id
+             FROM student_cards c
+        LEFT JOIN student_card_state s ON s.card_id = c.id
+            WHERE c.source_page_id = ANY(%s)
+              AND (c.user_edited OR COALESCE(s.reps, 0) > 0)""",
+        (list(page_ids),),
+    )
+    return {r[0] for r in cur.fetchall()}
+
+
+def _store_items(cur, user_id, source_id, course_id, result):
+    """Persist validated cards and exercises. Returns how many of each."""
+    import json
+
+    for card in result.cards:
+        page_id = (card.get("page_ids") or [None])[0]
+        cur.execute(
+            """INSERT INTO student_cards
+                   (user_id, course_id, source_id, source_page_id, type,
+                    front, back, source_quote)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            (
+                user_id,
+                course_id,
+                source_id,
+                page_id,
+                card["type"],
+                card["front"],
+                card["back"],
+                card["source_quote"],
+            ),
+        )
+
+    for ex in result.exercises:
+        page_id = (ex.get("page_ids") or [None])[0]
+        cur.execute(
+            """INSERT INTO student_exercises
+                   (user_id, course_id, source_id, source_page_id, type, prompt,
+                    options, correct_answer, tolerance, rubric, explanation,
+                    source_quote)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (
+                user_id,
+                course_id,
+                source_id,
+                page_id,
+                ex["type"],
+                ex["prompt"],
+                json.dumps(ex["options"]) if ex["options"] else None,
+                ex["correct_answer"],
+                ex["tolerance"],
+                ex["rubric"],
+                ex["explanation"],
+                ex["source_quote"],
+            ),
+        )
+
+    return len(result.cards), len(result.exercises)
+
+
+@shared_task(bind=True, name="workers.student_tasks.generate_source", max_retries=2)
+def generate_source(self, user_id, source_id, job_id, regenerate=False):
+    """Turn a source's extracted text into grounded cards and exercises.
+
+    With ``regenerate`` the run is scoped to the chunks overlapping pages the
+    student has corrected since the last generation, and replaces only the
+    items from those pages that are neither student-edited nor carrying review
+    history. A first run covers everything.
+
+    Like extraction, this never leaves a source stuck in ``generating``: every
+    path ends at ``ready`` or ``failed`` with a reason the student can see.
+    """
+    import json
+
+    from services.student import chunk as chunking
+    from services.student import generate as generation
+
+    logger.info("Generating for source %s (regenerate=%s, job %s)", source_id, regenerate, job_id)
+
+    with student_cursor(user_id) as cur:
+        _set_job(cur, job_id, status="running", started_at="NOW", celery_task_id=self.request.id)
+        _set_source_status(cur, source_id, "generating")
+        cur.execute("SELECT course_id FROM student_sources WHERE id = %s", (source_id,))
+        row = cur.fetchone()
+        if row is None:
+            _set_job(cur, job_id, status="failed", error="Source not found", finished_at="NOW")
+            return {"ok": False, "error": "source not found"}
+        course_id = row[0]
+
+        pages = _load_pages_for_generation(cur, source_id)
+        if not pages:
+            _set_job(
+                cur,
+                job_id,
+                status="failed",
+                error="No extracted text to generate from",
+                finished_at="NOW",
+            )
+            _set_source_status(cur, source_id, "failed")
+            return {"ok": False, "error": "no extracted text"}
+
+        all_chunks = chunking.build_chunks(pages)
+        if regenerate:
+            stale = _pages_edited_since_last_generation(cur, source_id, pages)
+            if not stale:
+                _set_job(cur, job_id, status="done", finished_at="NOW")
+                _set_source_status(cur, source_id, "ready")
+                return {"ok": True, "skipped": "nothing edited since the last run"}
+            chunks = chunking.chunks_for_pages(all_chunks, stale)
+            scope_pages = sorted({pid for c in chunks for pid in c.page_ids})
+            protected = _protected_card_ids(cur, scope_pages)
+        else:
+            chunks = all_chunks
+            scope_pages = [p["id"] for p in pages]
+            protected = set()
+
+        _set_job(cur, job_id, page_ids=json.dumps(scope_pages))
+
+    try:
+        result = generation.generate_for_chunks(chunks)
+    except Exception as exc:
+        logger.error("Generation crashed for source %s", source_id, exc_info=True)
+        with student_cursor(user_id) as cur:
+            _set_job(cur, job_id, status="failed", error=str(exc)[:500], finished_at="NOW")
+            _set_source_status(cur, source_id, "failed")
+        return {"ok": False, "error": str(exc)[:200]}
+
+    # Every chunk failed: the source is intact, so this is retryable rather
+    # than a dead end (spec §5.4 — a scan is never lost).
+    if result.chunks_done == 0 and result.chunks_failed > 0:
+        if self.request.retries < self.max_retries:
+            with student_cursor(user_id) as cur:
+                _set_job(cur, job_id, status="queued", error="Retrying: every chunk failed")
+            raise self.retry(countdown=30 * (self.request.retries + 1))
+        with student_cursor(user_id) as cur:
+            _set_job(
+                cur,
+                job_id,
+                status="failed",
+                error="Could not generate from any part of this source",
+                finished_at="NOW",
+            )
+            _set_source_status(cur, source_id, "failed")
+        return {"ok": False, "error": "all chunks failed"}
+
+    with student_cursor(user_id) as cur:
+        if regenerate and scope_pages:
+            # Replace only what is safe to replace.
+            if protected:
+                cur.execute(
+                    "DELETE FROM student_cards WHERE source_page_id = ANY(%s) AND NOT (id = ANY(%s))",
+                    (scope_pages, list(protected)),
+                )
+            else:
+                cur.execute(
+                    "DELETE FROM student_cards WHERE source_page_id = ANY(%s)", (scope_pages,)
+                )
+            cur.execute(
+                "DELETE FROM student_exercises WHERE source_page_id = ANY(%s) AND NOT user_edited",
+                (scope_pages,),
+            )
+
+        cards_stored, exercises_stored = _store_items(cur, user_id, source_id, course_id, result)
+        _set_job(
+            cur,
+            job_id,
+            status="done",
+            provider=result.provider,
+            model=result.model,
+            tokens_in=result.tokens_in,
+            tokens_out=result.tokens_out,
+            items_generated=cards_stored + exercises_stored,
+            items_rejected=result.items_rejected,
+            rejected_samples=json.dumps(result.rejected_samples()),
+            finished_at="NOW",
+        )
+        _set_source_status(cur, source_id, "ready")
+
+    logger.info(
+        "Source %s: stored %d card(s), %d exercise(s); %d rejected; %d chunk(s) failed",
+        source_id,
+        cards_stored,
+        exercises_stored,
+        result.items_rejected,
+        result.chunks_failed,
+    )
+    return {
+        "ok": True,
+        "cards": cards_stored,
+        "exercises": exercises_stored,
+        "rejected": result.items_rejected,
+        "chunks_failed": result.chunks_failed,
+        "protected": len(protected),
+    }

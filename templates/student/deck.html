@@ -1,0 +1,52 @@
+{% extends "student/_base.html" %}
+{% block title %}Deck{% endblock %}
+{% block heading %}<span id="deck-title">Deck</span>{% endblock %}
+{% block tab_sources %}aria-current="page"{% endblock %}
+
+{% block content %}
+<div id="stu-error" class="stu-error" hidden></div>
+
+<div id="deck-generating" class="stu-card" hidden>
+  <h2 class="stu-card__title">Writing your cards…</h2>
+  <p class="stu-meta" id="deck-progress-label">This takes a moment.</p>
+  <div class="stu-progress"><div class="stu-progress__bar" style="width:40%"></div></div>
+  <p class="stu-meta" style="margin-top:0.75rem">Safe to leave — it keeps going.</p>
+</div>
+
+<div id="deck-failed" class="stu-card" hidden>
+  <h2 class="stu-card__title">That didn’t finish</h2>
+  <p class="stu-meta" id="deck-failed-reason"></p>
+  <button id="deck-retry" class="stu-btn stu-btn--primary" style="margin-top:0.75rem">Try again</button>
+</div>
+
+<!-- The grounding report. Every item here was checked against the student's
+     own page text in code; this says how many failed that check and were
+     dropped before they reached the deck. -->
+<div id="deck-grounding" class="stu-card" hidden>
+  <div class="stu-row">
+    <span class="stu-card__title" id="deck-kept"></span>
+    <!-- Filled by the JS from the real counts. Hardcoding "all traced" here
+         once claimed everything was grounded on a deck that had just dropped
+         two items. -->
+    <span class="stu-pill" id="deck-grounding-pill" hidden></span>
+  </div>
+  <p class="stu-meta" id="deck-dropped" style="margin-top:0.5rem"></p>
+  <button id="deck-show-dropped" class="stu-btn stu-btn--ghost" style="margin-top:0.5rem" hidden>
+    See what was dropped
+  </button>
+  <div id="deck-dropped-list" hidden style="margin-top:0.75rem"></div>
+</div>
+
+<div id="deck-empty" class="stu-empty" hidden>
+  Nothing generated yet.
+  <div style="margin-top:0.75rem"><button id="deck-generate" class="stu-btn stu-btn--primary">Make cards</button></div>
+</div>
+
+<h2 id="deck-cards-heading" class="stu-card__title" style="margin:1rem 0 0.5rem" hidden>Flashcards</h2>
+<div id="deck-cards" class="stu-stack"></div>
+
+<h2 id="deck-ex-heading" class="stu-card__title" style="margin:1.5rem 0 0.5rem" hidden>Practice</h2>
+<div id="deck-exercises" class="stu-stack"></div>
+{% endblock %}
+
+{% block scripts %}<script src="/static/js/student-deck.js?v=1"></script>{% endblock %}

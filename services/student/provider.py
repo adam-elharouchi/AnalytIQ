@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 EXTRACT_PROMPT_VERSION = "extract_page.v1"
 EXTRACT_PDF_PROMPT_VERSION = "extract_pdf.v1"
+GENERATE_PROMPT_VERSION = "generate_items.v1"
 
 #: Last-resort timeout if configuration is missing or nonsensical. A request
 #: with no timeout never returns, which is worse than one that fails.
@@ -399,9 +400,33 @@ def extract_pdf(pdf_bytes):
     return [normalise_extraction(p if isinstance(p, dict) else {}) for p in raw_pages], meta
 
 
-def generate_items(*_args, **_kwargs):  # pragma: no cover - Phase 3
-    """Flashcards and exercises from a chunk. Built in Phase 3."""
-    raise NotImplementedError("generate_items lands in Phase 3")
+def generate_items(chunk_text, heading=None):
+    """Flashcards and exercises from one chunk. Returns (raw_items, meta).
+
+    The output is deliberately *not* trusted here. Every item claims a
+    source_quote, and services/student/validate.py checks each one against the
+    chunk in code before anything is stored — see spec §5.2. This function's
+    job is to get a well-shaped response, not a true one.
+    """
+    prompt = _load_prompt(GENERATE_PROMPT_VERSION)
+    if heading:
+        prompt += f"\n\n## This passage\n\nIt appears under the heading: {heading}\n"
+    prompt += f"\n\n## Passage\n\n{chunk_text}\n"
+
+    def _must_have_items(result):
+        cards = result.get("cards")
+        exercises = result.get("exercises")
+        if not isinstance(cards, list) or not isinstance(exercises, list):
+            raise ProviderBadResponse("generation response had no cards/exercises lists")
+        if not cards and not exercises:
+            raise ProviderBadResponse("generation returned nothing at all")
+
+    parsed, meta = call_with_fallback(prompt, validate=_must_have_items)
+    meta["prompt_version"] = GENERATE_PROMPT_VERSION
+    return (
+        {"cards": parsed.get("cards") or [], "exercises": parsed.get("exercises") or []},
+        meta,
+    )
 
 
 def grade_answer(*_args, **_kwargs):  # pragma: no cover - Phase 4
