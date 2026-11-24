@@ -651,6 +651,254 @@ def update_page_text(page_id):
 
 
 # ---------------------------------------------------------------------------
+# Generation and the deck (Phase 3)
+# ---------------------------------------------------------------------------
+
+
+def _queue_generation(source_id, regenerate):
+    """Create a generate job and dispatch it. Returns the job id."""
+    with student_cursor() as cur:
+        cur.execute(
+            "INSERT INTO student_jobs (user_id, source_id, type, status) "
+            "VALUES (%s, %s, 'generate', 'queued') RETURNING id",
+            (g.user_id, source_id),
+        )
+        job_id = cur.fetchone()[0]
+        cur.execute(
+            "UPDATE student_sources SET status = 'generating', "
+            "updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+            (source_id,),
+        )
+
+    from workers.student_tasks import generate_source
+
+    if config.FEATURE_ASYNC_TASKS:
+        generate_source.delay(g.user_id, source_id, job_id, regenerate)
+    else:
+        logger.warning("FEATURE_ASYNC_TASKS is off; generating synchronously")
+        generate_source(g.user_id, source_id, job_id, regenerate)
+    return job_id
+
+
+@bp.route(f"{API}/sources/<source_id>/generate", methods=["POST"])
+@csrf_exempt
+@require_auth
+@rate_limit("60 per hour")
+def start_generation(source_id):
+    """Turn a source's extracted text into cards and exercises.
+
+    ``{"regenerate": true}`` scopes the run to the chunks overlapping pages the
+    student has corrected since the last generation, and keeps items they have
+    edited or already reviewed. That is what makes a correction cost roughly
+    one chunk rather than a whole source.
+    """
+    data = request.get_json(silent=True) or {}
+    regenerate = bool(data.get("regenerate"))
+
+    with student_cursor(commit=False) as cur:
+        cur.execute("SELECT status FROM student_sources WHERE id = %s", (source_id,))
+        source = cur.fetchone()
+        if source is None:
+            return _bad("Source not found", 404)
+        if source[0] == "generating":
+            cur.execute(
+                "SELECT id FROM student_jobs WHERE source_id = %s AND type = 'generate' "
+                "AND status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1",
+                (source_id,),
+            )
+            running = cur.fetchone()
+            if running:
+                return jsonify({"job_id": running[0], "status": "already running"}), 202
+
+        cur.execute(
+            "SELECT count(*) FROM student_source_pages "
+            "WHERE source_id = %s AND extracted_text IS NOT NULL",
+            (source_id,),
+        )
+        if int(cur.fetchone()[0]) == 0:
+            return _bad("Read the pages before generating from them", 409)
+
+    job_id = _queue_generation(source_id, regenerate)
+    return jsonify({"job_id": job_id, "regenerate": regenerate, "status": "queued"}), 202
+
+
+@bp.route(f"{API}/sources/<source_id>/deck", methods=["GET"])
+@require_auth
+def get_deck(source_id):
+    """Everything generated from one source, with its provenance.
+
+    Each item carries the sentence it came from, and the deck carries how many
+    items the grounding validator dropped. The student is told rather than the
+    rejects being swallowed: a dropped item is evidence the check is working,
+    and a high count is a problem worth seeing.
+    """
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            "SELECT id, title, status, page_count FROM student_sources WHERE id = %s",
+            (source_id,),
+        )
+        src = cur.fetchone()
+        if src is None:
+            return _bad("Source not found", 404)
+
+        cur.execute(
+            """SELECT c.id, c.type, c.front, c.back, c.source_quote, c.status,
+                      c.user_edited, p.page_no
+                 FROM student_cards c
+            LEFT JOIN student_source_pages p ON p.id = c.source_page_id
+                WHERE c.source_id = %s AND c.status <> 'deleted'
+             ORDER BY p.page_no NULLS LAST, c.created_at""",
+            (source_id,),
+        )
+        cards = cur.fetchall()
+
+        cur.execute(
+            """SELECT e.id, e.type, e.prompt, e.options, e.correct_answer, e.tolerance,
+                      e.explanation, e.source_quote, e.status, e.user_edited, p.page_no
+                 FROM student_exercises e
+            LEFT JOIN student_source_pages p ON p.id = e.source_page_id
+                WHERE e.source_id = %s AND e.status <> 'deleted'
+             ORDER BY p.page_no NULLS LAST, e.created_at""",
+            (source_id,),
+        )
+        exercises = cur.fetchall()
+
+        cur.execute(
+            """SELECT items_generated, items_rejected, rejected_samples, status, error
+                 FROM student_jobs
+                WHERE source_id = %s AND type = 'generate'
+             ORDER BY created_at DESC LIMIT 1""",
+            (source_id,),
+        )
+        job = cur.fetchone()
+
+    return (
+        jsonify(
+            {
+                "source": {"id": src[0], "title": src[1], "status": src[2], "page_count": src[3]},
+                "cards": [
+                    {
+                        "id": c[0],
+                        "type": c[1],
+                        "front": c[2],
+                        "back": c[3],
+                        "source_quote": c[4],
+                        "status": c[5],
+                        "user_edited": c[6],
+                        "page_no": c[7],
+                    }
+                    for c in cards
+                ],
+                "exercises": [
+                    {
+                        "id": e[0],
+                        "type": e[1],
+                        "prompt": e[2],
+                        "options": e[3],
+                        "correct_answer": e[4],
+                        "tolerance": float(e[5]) if e[5] is not None else None,
+                        "explanation": e[6],
+                        "source_quote": e[7],
+                        "status": e[8],
+                        "user_edited": e[9],
+                        "page_no": e[10],
+                    }
+                    for e in exercises
+                ],
+                "generation": (
+                    {
+                        "items_generated": job[0],
+                        "items_rejected": job[1],
+                        "rejected_samples": job[2] or [],
+                        "status": job[3],
+                        "error": job[4],
+                    }
+                    if job
+                    else None
+                ),
+            }
+        ),
+        200,
+    )
+
+
+@bp.route(f"{API}/cards/<card_id>", methods=["PUT", "DELETE"])
+@csrf_exempt
+@require_auth
+def edit_card(card_id):
+    """Edit, suspend or delete one card.
+
+    An edited card is marked user_edited, which also protects it from being
+    replaced the next time the source is regenerated.
+    """
+    if request.method == "DELETE":
+        with student_cursor() as cur:
+            cur.execute(
+                "UPDATE student_cards SET status = 'deleted', "
+                "updated_at = CURRENT_TIMESTAMP WHERE id = %s RETURNING id",
+                (card_id,),
+            )
+            if cur.fetchone() is None:
+                return _bad("Card not found", 404)
+        return jsonify({"success": True}), 200
+
+    data = request.get_json(silent=True) or {}
+    status = data.get("status")
+    if status is not None and status not in ("active", "suspended"):
+        return _bad("status must be 'active' or 'suspended'")
+    front, back = data.get("front"), data.get("back")
+    if front is not None and not str(front).strip():
+        return _bad("front cannot be empty")
+    if back is not None and not str(back).strip():
+        return _bad("back cannot be empty")
+
+    with student_cursor() as cur:
+        cur.execute(
+            """UPDATE student_cards
+                  SET front       = COALESCE(%s, front),
+                      back        = COALESCE(%s, back),
+                      status      = COALESCE(%s, status),
+                      user_edited = CASE WHEN %s OR %s THEN true ELSE user_edited END,
+                      updated_at  = CURRENT_TIMESTAMP
+                WHERE id = %s
+            RETURNING id, type, front, back, status, user_edited""",
+            (front, back, status, front is not None, back is not None, card_id),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return _bad("Card not found", 404)
+    return (
+        jsonify(
+            {
+                "id": row[0],
+                "type": row[1],
+                "front": row[2],
+                "back": row[3],
+                "status": row[4],
+                "user_edited": row[5],
+            }
+        ),
+        200,
+    )
+
+
+@bp.route(f"{API}/exercises/<exercise_id>", methods=["DELETE"])
+@csrf_exempt
+@require_auth
+def delete_exercise(exercise_id):
+    """Soft-delete one exercise."""
+    with student_cursor() as cur:
+        cur.execute(
+            "UPDATE student_exercises SET status = 'deleted', "
+            "updated_at = CURRENT_TIMESTAMP WHERE id = %s RETURNING id",
+            (exercise_id,),
+        )
+        if cur.fetchone() is None:
+            return _bad("Exercise not found", 404)
+    return jsonify({"success": True}), 200
+
+
+# ---------------------------------------------------------------------------
 # Reading a page image
 # ---------------------------------------------------------------------------
 

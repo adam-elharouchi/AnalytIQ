@@ -388,3 +388,88 @@ consumed only the default queue, and the existing routes to `pdf_processing`,
 `ai_tasks` and `emails` had **no listener at all**. That was invisible because
 `FEATURE_ASYNC_TASKS` was off, so nothing was ever enqueued — but D-018 turns
 it on, at which point a routed task with no consumer would simply never run.
+
+---
+
+## D-020 — The student is told how many items were dropped
+**Date:** 2026-11-24 · **Phase:** 3 · **Decided by:** Adam
+
+**Decided.** The deck screen reports how many generated items the grounding
+validator rejected, with a sample of what was dropped and why.
+`student_jobs.items_rejected` and `rejected_samples` persist it.
+
+**Alternatives.** Spec §8.4 says rejected items are "logged, not shown" — i.e.
+dropped silently.
+
+**Why.** A dropped item is evidence the grounding check is working, and it is
+the visible difference between this and any other AI flashcard app. Silence
+would make a thin deck look like a weak lecture rather than a prompt problem.
+A reject rate that climbs is something we want in front of a person, not in a
+log nobody reads — it is also the measurement behind the spec §11 card-quality
+target.
+
+---
+
+## D-021 — Cloze cards are constructed from the quote, not written by the model
+**Date:** 2026-11-24 · **Phase:** 3 · **Decided by:** Claude Code
+
+**Decided.** For a cloze card the model returns only `source_quote` and
+`blank_text`. The front is built in code by blanking that span inside the
+validated quote; the back is the span itself.
+
+**Alternatives.** Let the model write `front` and `back` directly, as it does
+for basic cards, and validate all three against each other.
+
+**Why.** Adam's call to build both card types in Phase 3 raised the question of
+how to ground a sentence with a hole in it. Letting the model write the front
+gives three strings that can disagree with each other and with the page.
+Constructing it means front and back reconstruct the source sentence *by
+construction* — a whole class of invention becomes impossible rather than
+merely detected. Cloze ends up with a stronger guarantee than basic cards,
+which is the opposite of what it looked like going in.
+
+---
+
+## D-022 — Words are never normalised when checking a quote
+**Date:** 2026-11-24 · **Phase:** 3 · **Decided by:** Claude Code
+
+**Decided.** `services/student/validate.py` folds whitespace, Unicode
+punctuation and case before comparing a quote to its chunk, and normalises
+nothing else. No stemming, no synonyms, no fuzzy ratio. A quote under 20
+characters is rejected regardless.
+
+**Alternatives.** A similarity threshold, which is the usual approach and would
+tolerate small model edits.
+
+**Why.** The deciding case is in the tests: the page says "A project is
+accepted when its NPV is **greater** than zero" and the model offers "**less**
+than zero". That is 95% similar and means the opposite. Any ratio-based matcher
+accepts it. "Close to something on the page" is precisely what a confabulation
+looks like, so the only safe threshold is exact-on-words. The length floor
+exists for the same reason: "NPV" appears on every page and grounds nothing.
+
+---
+
+## D-023 — Regeneration is scoped, batched, and never destroys the student's work
+**Date:** 2026-11-24 · **Phase:** 3 · **Decided by:** Adam (regenerate), Claude Code (how)
+
+**Decided.** Editing a page's text regenerates its cards. Three constraints
+keep that from being expensive or destructive:
+
+1. **Scoped** — only the chunks overlapping the edited pages are regenerated,
+   not the whole source. Chunks record their page ids for exactly this.
+2. **Batched** — a save marks the source stale; the run happens once, not per
+   keystroke-save.
+3. **Non-destructive** — a regeneration replaces only items that are neither
+   `user_edited` nor carrying review history. A card the student rewrote, or
+   has been reviewing for three weeks, survives.
+
+**Alternatives.** No regeneration, with a manual button (cheapest). Full
+regeneration of the source on any edit (simplest).
+
+**Why.** Adam chose regeneration. Full regeneration would make every typo
+correction cost a whole source, which at the Phase 2 budget is the difference
+between a correction being free and a correction being discouraged. The
+protection rule matters more than it looks: there is no review state until
+Phase 4, but adding it afterwards — once students have streaks — is how you
+lose their data. The rule goes in before there is anything to lose.

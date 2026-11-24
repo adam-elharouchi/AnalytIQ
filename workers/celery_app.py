@@ -51,6 +51,7 @@ celery_app.conf.task_routes = {
     # behind professor work, and so its concurrency can be tuned against the
     # AI budget independently (docs/DECISIONS.md D-007).
     "workers.student_tasks.extract_source": {"queue": "student_extract"},
+    "workers.student_tasks.generate_source": {"queue": "student_extract"},
 }
 
 # Periodic task schedule (requires celery beat)

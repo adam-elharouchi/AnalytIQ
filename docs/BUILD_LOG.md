@@ -363,3 +363,69 @@ Phase 3 will insert `generating` between the last two.
 
 **Next.** Phase 3: chunking, generation, the source-quote validator, and the
 source deck screen.
+
+---
+
+## 2026-11-24 — Phase 3: generation
+
+**Built.** Extracted text becomes grounded flashcards and practice exercises.
+
+| File | What it is |
+|---|---|
+| `prompts/generate_items.v1.md` | the generation prompt, shaped so cloze grounding holds by construction |
+| `services/student/validate.py` | the grounding check — pure code, no AI |
+| `services/student/chunk.py` | heading-aware chunking with page attribution |
+| `services/student/generate.py` | chunk → model → validate → dedupe → store |
+| `workers/student_tasks.py` | the generate job and scoped regeneration |
+| `blueprints/student.py` | generate, deck, card edit/delete, exercise delete |
+| `templates/student/deck.html`, `static/js/student-deck.js` | the deck screen |
+| `migrations/018_student_generation.sql` | generation bookkeeping on `student_jobs` |
+
+**Tests: 1182 passed, 10 skipped, 0 failed.** 71 new.
+
+**The validator was written as a target, then attacked.** The Phase 3
+acceptance criterion is "the validator rejects a planted fake card", so most of
+`test_student_validate.py` is fabrications a model plausibly produces: an
+invented sentence, a paraphrase of a real one, two sentences stitched together,
+a quote too short to prove anything, a cloze blanking a span the quote does not
+contain, a cloze blanking the whole sentence. All rejected. The four
+legitimate shapes — exact quote, reflowed whitespace, smart punctuation,
+decomposed accents — all accepted.
+
+The case that shaped the design: the page says NPV **greater** than zero, the
+model offers **less** than zero. 95% similar, opposite meaning, and accepted by
+any fuzzy matcher. That is why words are never normalised (D-022).
+
+**Cloze got easier, not harder.** Adam asked for both card types. Letting the
+model write a cloze front gives three strings that can disagree; having it
+return only the quote and the span to blank means the front is *built* from
+validated text. Front plus back reconstruct the source sentence by
+construction, so that class of invention cannot occur (D-021).
+
+**What broke, and how it was caught.**
+
+1. *The deck claimed "All traced to your pages" above a line saying two items
+   were dropped.* The pill was hardcoded in the template. Caught by
+   screenshotting the screen with a realistic payload rather than trusting the
+   markup — the kind of thing that reads fine in a diff and is nonsense on a
+   page. The pill is now rendered from the real counts, and both states were
+   re-checked in a browser.
+2. *A Phase 2 test asserted `generate_items` was still a stub.* It is the
+   counterpart of the stub list being deliberately loud, and Phase 3 made it
+   false. Updated with the reason, and paired with a test that it is now
+   actually implemented.
+3. *A template edit appeared to do nothing.* Flask caches templates, and the
+   dev server had been started before the edit. Not a product bug, but it
+   briefly looked like one.
+
+**Verified beyond the suite.** The deck screen rendered at iPhone width with a
+realistic payload: no horizontal overflow at 320px, every item showing its
+source sentence and page number, the dropped-item report expanding to show what
+was discarded and why. Migrations still build a database from empty.
+
+**Deliberately not built.** Review scheduling and practice (Phase 4), solve
+mode (4b), short-answer grading against the rubric (4c) — Phase 3 generates the
+`rubric` field but nothing scores against it yet.
+
+**Next.** Phase 4: FSRS scheduling, the review session, the practice session,
+and code-scored MCQ and numeric grading.

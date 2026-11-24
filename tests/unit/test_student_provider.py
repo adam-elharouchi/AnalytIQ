@@ -242,8 +242,26 @@ class TestPdfExtraction:
 
 
 class TestStubs:
-    @pytest.mark.parametrize("fn", [provider.generate_items, provider.grade_answer])
-    def test_later_phases_are_explicit_stubs(self, fn):
-        """Not silently returning empty: a missing phase should be loud."""
+    def test_grade_answer_is_still_an_explicit_stub(self):
+        """Not silently returning empty: a missing phase should be loud.
+
+        generate_items was on this list until Phase 3 implemented it
+        (2026-11-24); grade_answer lands in Phase 4c per docs/DECISIONS.md
+        D-011.
+        """
         with pytest.raises(NotImplementedError):
-            fn()
+            provider.grade_answer()
+
+    def test_generate_items_is_implemented(self):
+        """The Phase 3 counterpart: it must no longer be a stub."""
+        with patch.object(provider, "_call_gemini") as call:
+            call.return_value = (
+                {
+                    "cards": [{"type": "basic", "front": "f", "back": "b", "source_quote": "q"}],
+                    "exercises": [],
+                },
+                {"model": "m", "provider": "gemini"},
+                5,
+            )
+            raw, meta = provider.generate_items("some passage text")
+        assert raw["cards"] and meta["prompt_version"] == provider.GENERATE_PROMPT_VERSION
