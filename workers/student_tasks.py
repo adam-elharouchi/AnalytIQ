@@ -392,9 +392,9 @@ def _store_items(cur, user_id, source_id, course_id, result):
         cur.execute(
             """INSERT INTO student_exercises
                    (user_id, course_id, source_id, source_page_id, type, prompt,
-                    options, correct_answer, tolerance, rubric, explanation,
-                    source_quote)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    options, correct_answer, tolerance, rubric, rubric_points,
+                    explanation, source_quote)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (
                 user_id,
                 course_id,
@@ -406,6 +406,7 @@ def _store_items(cur, user_id, source_id, course_id, result):
                 ex["correct_answer"],
                 ex["tolerance"],
                 ex["rubric"],
+                json.dumps(ex["rubric_points"]) if ex.get("rubric_points") else None,
                 ex["explanation"],
                 ex["source_quote"],
             ),

@@ -623,3 +623,76 @@ and CI is 14, so CI remains the authority on the migration.
 **Not in this phase.** Short-answer rubric grading (D-011), an interactive
 "try it yourself", and checking a student's own handwritten working. Those are
 Phase 4c.
+
+---
+
+# 2026-11-24 — Phase 4c: short-answer grading
+
+The D-011 commitment. MCQ and numeric have been graded in code since Phase 4;
+short answers saved with *"Saved. Short answers are marked once that is
+switched on."* — a string students could read on the live site.
+
+| File | What it is |
+|---|---|
+| `migrations/021_student_rubric_grading.sql` | `rubric_points`, `criteria`, `graded_at`, `answers_graded`, a partial index |
+| `services/student/rubric.py` | the grounding check and the score, no AI in it |
+| `prompts/grade_short.v1.md` | the prompt, whose main job is "quote the student, not the rubric" |
+| `prompts/generate_items.v2.md` | emits `rubric_points`; v1 stays for everything already generated |
+| `services/student/provider.py` | `grade_answer`, `normalise_claims` — the last explicit stub is gone |
+| `services/student/grading.py`, `validate.py` | the `short` path, both rubric shapes accepted |
+| `services/student/usage.py`, `config.py` | the separate daily marking cap |
+| `blueprints/student.py` | marking on submit, `POST /attempts/<id>/mark`, `GET /attempts/unmarked` |
+| `static/js/student-practice.js`, `templates/`, `static/css/student.css` | per-point feedback |
+
+**The contract.** The marker is asked *which words of the student's answer meet
+this point*, never for a score. `rubric.py` verifies each quote against the
+answer with `validate.normalise` — the same function Phase 3 uses — and counts
+the verified ones. A point claimed without quotable evidence does not count
+(D-033). Marking has its own daily cap, and hitting it leaves the answer saved
+and unmarked rather than scored zero (D-034).
+
+**Tests: 1542 passed, 12 skipped, 0 failed** (1473 before this phase). 69 new.
+`black` clean under the CI-pinned 23.12.1, `bandit --severity-level medium`
+zero, zero bandit findings at any severity in `services/student/`.
+
+**Verified rather than assumed.** The grounding check was deliberately
+sabotaged — `grounded = claimed`, trusting the model — and the suite went from
+31 passed to **4 failed**, including the sycophancy test. The file's claim that
+it would catch a removed check is therefore true rather than hopeful.
+
+**What broke, and how it was caught.**
+
+1. *A 2-of-3 answer was marked in red.* Found by screenshotting. `correct` is
+   False for anything short of full marks, and the pill picked its colour from
+   `correct` alone — so an answer that earned two thirds got the same red as a
+   wrong multiple choice. It now colours by score: green at full, amber for
+   partial, red at zero. The tests were green throughout; they assert the
+   score, and the score was right.
+2. *The answer box was one line.* A `<input type="text">` for a question
+   asking for "a sentence or two" — tolerable while short answers went
+   unmarked, wrong once each sentence is marked point by point, because the
+   student could not read back what they had written. Now a textarea.
+3. *The verdict pill held a whole sentence.* "2 of 3 points covered. Missing:
+   Concludes the project is accepted when NPV is positive" wrapped across
+   three lines inside a pill built for short labels. The criteria list below
+   already names the missing point more readably, so the pill is now just
+   "2 of 3 points".
+4. *Four Phase 4 tests broke, and one of them should have.* Three were
+   mechanical — the attempt query gained two columns, so the mock rows needed
+   two more. The fourth, `test_a_short_answer_is_saved_unscored`, asserted the
+   behaviour this phase deliberately replaces. It was rewritten rather than
+   deleted: what it was really protecting is that a student's words are never
+   lost, which still holds and is still pinned.
+
+**A limit worth naming.** The grounding check biases towards under-marking: a
+point the student genuinely made, in words the marker paraphrases rather than
+copies, scores as missed. `ungrounded_claims` is recorded on every attempt so
+that this is a number we can watch rather than a quiet drop in marks. The UI
+distinguishes it too — "we could not find where you said this" is a different
+sentence from "you missed this", and only one of them is something we know.
+
+**Not in this phase.** Checking a student's own handwritten working — a photo
+of their working, aligned against a solution, with the step where they went
+wrong identified. That was listed as Phase 4c when Phase 4b was scoped; on
+reflection it is its own phase, not a sibling of short-answer marking, and
+saying so beat folding it in quietly.

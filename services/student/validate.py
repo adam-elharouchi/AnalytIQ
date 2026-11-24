@@ -70,6 +70,11 @@ _WHITESPACE = re.compile(r"\s+")
 #: almost any page, so a model could ground an invented card on a fragment.
 MIN_QUOTE_CHARS = 20
 
+#: Most marking points a short answer may carry. Beyond this the student
+#: gets a wall of red for an answer that was mostly right; see the
+#: generate_items.v2 prompt, which asks for two to four.
+MAX_RUBRIC_POINTS = 6
+
 #: The blank a cloze front shows in place of the hidden span.
 CLOZE_BLANK = "……"  # ……
 
@@ -228,6 +233,7 @@ def validate_exercise(raw, chunk_text):
         "correct_answer": None,
         "tolerance": None,
         "rubric": None,
+        "rubric_points": None,
     }
 
     if kind == "mcq":
@@ -262,14 +268,29 @@ def validate_exercise(raw, chunk_text):
         item["tolerance"] = tolerance
 
     else:  # short
-        rubric = raw.get("rubric")
-        if isinstance(rubric, list):
-            rubric = "\n".join(f"- {r}" for r in rubric if str(r).strip())
-        rubric = (rubric or "").strip()
-        if not rubric:
-            # Without a rubric there is nothing for Phase 4c to grade against.
+        # v2 of the generation prompt sends `rubric_points` (a list, one
+        # checkable claim each); v1 sent `rubric` (a prose list in one
+        # string). Both are accepted and both are stored: the list in
+        # `rubric_points` for the marker, and a readable rendering in
+        # `rubric` so the column keeps meaning the same thing it always did
+        # and anything that displays it still works.
+        points = raw.get("rubric_points")
+        if not isinstance(points, list):
+            points = raw.get("rubric")
+            if isinstance(points, str):
+                points = [line.strip(" -*\t") for line in points.splitlines()]
+            elif not isinstance(points, list):
+                points = []
+
+        points = [str(p).strip() for p in points if str(p or "").strip()]
+        points = points[:MAX_RUBRIC_POINTS]
+        if not points:
+            # Without marking points there is nothing to grade against, and a
+            # short answer that can never be marked is worse than no question.
             return None, Rejected("exercise", "no_rubric", quote, "short answer with no rubric")
-        item["rubric"] = rubric
+
+        item["rubric_points"] = points
+        item["rubric"] = "\n".join(f"- {p}" for p in points)
 
     return item, None
 

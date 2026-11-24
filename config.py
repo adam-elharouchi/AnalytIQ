@@ -189,6 +189,11 @@ STUDENT_MONTHLY_PAGE_CAP = int(os.getenv("STUDENT_MONTHLY_PAGE_CAP", 5000))
 # worker slot for longer. 20s is comfortably above a normal solve (<1s).
 STUDENT_SOLVE_TIMEOUT_SECONDS = float(os.getenv("STUDENT_SOLVE_TIMEOUT_SECONDS", 20.0))
 
+# Short-answer marking (spec §8.6, Phase 4c). Its own cap rather than a share
+# of the page allowance: marking costs one AI call per answer, and a student
+# who marks ten answers should still be able to scan their lecture (D-034).
+STUDENT_DAILY_GRADING_LIMIT = int(os.getenv("STUDENT_DAILY_GRADING_LIMIT", 40))
+
 # Test/staging switch: makes the primary model fail so the fallback path can be
 # exercised against the real API, not only against mocks. Never set in
 # production — config.validate() rejects it there.
