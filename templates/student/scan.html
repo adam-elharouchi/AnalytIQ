@@ -1,0 +1,43 @@
+{% extends "student/_base.html" %}
+{% block title %}New scan{% endblock %}
+{% block heading %}New scan{% endblock %}
+{% block tab_scan %}aria-current="page"{% endblock %}
+
+{% block content %}
+<div id="stu-error" class="stu-error" hidden></div>
+
+<div class="stu-stack">
+  <div class="stu-card">
+    <h2 class="stu-card__title">What are you studying?</h2>
+    <label class="stu-meta" for="scan-title">Give it a name you will recognise later.</label>
+    <input id="scan-title" class="stu-page__text" style="min-height:3rem;font-family:var(--font-family)"
+           type="text" maxlength="200" placeholder="e.g. Corporate Finance — week 4" />
+  </div>
+
+  <!-- A plain file input, deliberately. The camera and the page-thumbnail
+       capture flow are Phase 5; this is the smallest thing that gets real
+       pages in so extraction can be proven end to end. On a phone the gallery
+       and camera both appear behind this control anyway. -->
+  <div class="stu-card">
+    <h2 class="stu-card__title">Pages</h2>
+    <label class="stu-drop" for="scan-files">
+      <div><strong>Choose photos or a PDF</strong></div>
+      <div class="stu-meta">Several pages at once is fine. Up to 50.</div>
+      <input id="scan-files" type="file" multiple
+             accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf" />
+    </label>
+    <div id="scan-thumbs" class="stu-thumbs"></div>
+  </div>
+
+  <button id="scan-start" class="stu-btn stu-btn--primary stu-btn--block" disabled>
+    Upload and read the pages
+  </button>
+
+  <div id="scan-progress" hidden>
+    <div class="stu-row"><span class="stu-meta" id="scan-progress-label">Uploading…</span></div>
+    <div class="stu-progress"><div id="scan-progress-bar" class="stu-progress__bar" style="width:0%"></div></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="/static/js/student-scan.js?v=1"></script>{% endblock %}

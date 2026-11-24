@@ -1,0 +1,249 @@
+"""
+tests/unit/test_student_provider.py — the AI provider interface (spec §5.4).
+
+The behaviour under test is the Luxor lesson: when a model fails, the work is
+retried, then handed to another model, and if everything fails the caller is
+told clearly rather than left with a half-finished scan.
+"""
+
+from unittest.mock import patch
+
+import pytest
+
+import config
+from services.student import provider
+
+
+@pytest.fixture(autouse=True)
+def _fast_and_clean(monkeypatch):
+    """No real backoff sleeps, and no breaker state carried between tests."""
+    monkeypatch.setattr(config, "STUDENT_AI_BACKOFF_SECONDS", 0)
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
+    provider._breakers.clear()
+    yield
+    provider._breakers.clear()
+
+
+def _ok(page_text="hello", confidence=0.9):
+    def _call(prompt, media_bytes=None, media_type=None, model=None, timeout=None):
+        return (
+            {"page_text": page_text, "confidence": confidence},
+            {"model": model, "provider": "gemini", "tokens_in": 1, "tokens_out": 2},
+            10,
+        )
+
+    return _call
+
+
+class TestPromptLoading:
+    def test_extract_prompt_exists_on_disk(self):
+        """Prompts are versioned files so a change is reviewable as a diff."""
+        text = provider._load_prompt(provider.EXTRACT_PROMPT_VERSION)
+        assert "confidence" in text and "page_text" in text
+
+    def test_pdf_prompt_exists_on_disk(self):
+        text = provider._load_prompt(provider.EXTRACT_PDF_PROMPT_VERSION)
+        assert "pages" in text
+
+
+class TestFallbackChain:
+    def test_primary_success_does_not_touch_the_fallback(self):
+        tried = []
+
+        def call(prompt, media_bytes=None, media_type=None, model=None, timeout=None):
+            tried.append(model)
+            return (
+                {"page_text": "ok", "confidence": 1.0},
+                {"model": model, "provider": "gemini"},
+                5,
+            )
+
+        with patch.object(provider, "_call_gemini", call):
+            fields, meta = provider.extract_page(b"img", "image/jpeg")
+        assert tried == [config.GEMINI_STUDENT_MODEL]
+        assert meta["fell_back"] is False
+        assert fields["page_text"] == "ok"
+
+    def test_falls_back_to_the_second_model(self):
+        tried = []
+
+        def call(prompt, media_bytes=None, media_type=None, model=None, timeout=None):
+            tried.append(model)
+            if model == config.GEMINI_STUDENT_MODEL:
+                raise provider.ProviderError("primary unavailable")
+            return (
+                {"page_text": "from fallback", "confidence": 0.8},
+                {"model": model, "provider": "gemini"},
+                5,
+            )
+
+        with patch.object(provider, "_call_gemini", call):
+            fields, meta = provider.extract_page(b"img", "image/jpeg")
+
+        assert config.GEMINI_STUDENT_FALLBACK_MODEL in tried
+        assert meta["fell_back"] is True
+        assert fields["page_text"] == "from fallback"
+
+    def test_retries_each_model_before_moving_on(self):
+        tried = []
+
+        def call(prompt, media_bytes=None, media_type=None, model=None, timeout=None):
+            tried.append(model)
+            raise provider.ProviderError("down")
+
+        with patch.object(provider, "_call_gemini", call):
+            with pytest.raises(provider.ProviderUnavailable):
+                provider.extract_page(b"img", "image/jpeg")
+
+        # Two models x STUDENT_AI_MAX_ATTEMPTS attempts each.
+        assert len(tried) == len(provider._model_chain()) * config.STUDENT_AI_MAX_ATTEMPTS
+
+    def test_total_failure_raises_provider_unavailable(self):
+        """The caller must be able to tell 'retry later' from 'bad input'."""
+
+        def call(prompt, media_bytes=None, media_type=None, model=None, timeout=None):
+            raise provider.ProviderError("down")
+
+        with patch.object(provider, "_call_gemini", call):
+            with pytest.raises(provider.ProviderUnavailable) as exc:
+                provider.extract_page(b"img", "image/jpeg")
+        assert "tried" in str(exc.value)
+
+    def test_forced_primary_failure_switch_exercises_the_fallback(self, monkeypatch):
+        """The switch that lets the fallback be proven against the real API."""
+        monkeypatch.setattr(config, "STUDENT_AI_FORCE_PRIMARY_FAILURE", True)
+        with pytest.raises(provider.ProviderError):
+            provider._call_gemini("p", model=config.GEMINI_STUDENT_MODEL)
+
+    def test_forced_failure_leaves_the_fallback_model_alone(self, monkeypatch):
+        monkeypatch.setattr(config, "STUDENT_AI_FORCE_PRIMARY_FAILURE", True)
+        with patch.object(provider, "requests") as req:
+            req.post.return_value.ok = False
+            req.post.return_value.status_code = 500
+            req.post.return_value.json.return_value = {}
+            with pytest.raises(provider.ProviderError) as exc:
+                provider._call_gemini("p", model=config.GEMINI_STUDENT_FALLBACK_MODEL)
+        assert "Forced failure" not in str(exc.value)
+
+
+class TestCircuitBreaker:
+    def test_opens_after_repeated_failures(self):
+        breaker = provider._breaker_for("some-model")
+        for _ in range(5):
+            breaker.record_failure()
+        assert breaker.is_open() is True
+
+    def test_success_resets_it(self):
+        breaker = provider._breaker_for("some-model")
+        for _ in range(5):
+            breaker.record_failure()
+        breaker.record_success()
+        assert breaker.is_open() is False
+
+    def test_an_open_breaker_skips_that_model(self):
+        provider._breaker_for(config.GEMINI_STUDENT_MODEL)._open = True
+        provider._breaker_for(config.GEMINI_STUDENT_MODEL)._opened_at = 9e18  # far future
+        tried = []
+
+        def call(prompt, media_bytes=None, media_type=None, model=None, timeout=None):
+            tried.append(model)
+            return (
+                {"page_text": "x", "confidence": 1.0},
+                {"model": model, "provider": "gemini"},
+                1,
+            )
+
+        with patch.object(provider, "_call_gemini", call):
+            provider.extract_page(b"img", "image/jpeg")
+        assert config.GEMINI_STUDENT_MODEL not in tried
+
+
+class TestResponseHandling:
+    def test_a_fenced_response_is_still_parsed(self):
+        assert provider._parse_json_response('```json\n{"page_text":"ok"}\n```') == {
+            "page_text": "ok"
+        }
+
+    def test_a_response_with_no_json_is_a_bad_response(self):
+        with pytest.raises(provider.ProviderBadResponse):
+            provider._parse_json_response("I'm afraid I can't do that")
+
+    def test_truncated_json_is_a_bad_response(self):
+        with pytest.raises(provider.ProviderBadResponse):
+            provider._parse_json_response('{"page_text": "unterminated')
+
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ({"headings": "One heading"}, ["One heading"]),
+            ({"headings": ["A", "B"]}, ["A", "B"]),
+            ({"headings": None}, []),
+            ({"headings": ["A", "  "]}, ["A"]),
+        ],
+    )
+    def test_list_fields_are_normalised(self, raw, expected):
+        """Models are inconsistent about list-vs-string; storage must not be."""
+        assert provider.normalise_extraction(raw)["headings"] == expected
+
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ({"confidence": "0.4"}, 0.4),
+            ({"confidence": 1.8}, 1.0),
+            ({"confidence": -2}, 0.0),
+            ({"confidence": "nonsense"}, 0.0),
+            ({}, 0.0),
+        ],
+    )
+    def test_confidence_is_clamped(self, raw, expected):
+        assert provider.normalise_extraction(raw)["confidence"] == expected
+
+    def test_missing_keys_become_empty_not_missing(self):
+        fields = provider.normalise_extraction({})
+        assert set(fields) == {
+            "page_text",
+            "headings",
+            "formulas",
+            "tables",
+            "diagram_notes",
+            "confidence",
+        }
+
+    def test_unsupported_media_type_is_refused(self):
+        with pytest.raises(provider.ProviderError):
+            provider._call_gemini("p", media_bytes=b"x", media_type="application/zip")
+
+
+class TestPdfExtraction:
+    def test_returns_one_entry_per_page(self):
+        def call(prompt, media_bytes=None, media_type=None, model=None, timeout=None):
+            return (
+                {
+                    "pages": [
+                        {"page_text": "one", "confidence": 0.9},
+                        {"page_text": "two", "confidence": 0.8},
+                    ]
+                },
+                {"model": model, "provider": "gemini"},
+                5,
+            )
+
+        with patch.object(provider, "_call_gemini", call):
+            pages, _meta = provider.extract_pdf(b"%PDF-")
+        assert [p["page_text"] for p in pages] == ["one", "two"]
+
+    def test_no_pages_is_a_bad_response(self):
+        def call(prompt, media_bytes=None, media_type=None, model=None, timeout=None):
+            return ({"pages": []}, {"model": model, "provider": "gemini"}, 5)
+
+        with patch.object(provider, "_call_gemini", call):
+            with pytest.raises(provider.ProviderUnavailable):
+                provider.extract_pdf(b"%PDF-")
+
+
+class TestStubs:
+    @pytest.mark.parametrize("fn", [provider.generate_items, provider.grade_answer])
+    def test_later_phases_are_explicit_stubs(self, fn):
+        """Not silently returning empty: a missing phase should be loud."""
+        with pytest.raises(NotImplementedError):
+            fn()

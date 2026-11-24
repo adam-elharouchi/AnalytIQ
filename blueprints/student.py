@@ -30,10 +30,12 @@ import os
 
 from flask import Blueprint, g, jsonify, request
 
+import config
 from core import storage
 from core.auth import create_media_token, require_auth, verify_media_token
 from core.extensions import csrf_exempt, rate_limit
 from core.student_db import student_cursor
+from services.student import usage
 
 logger = logging.getLogger(__name__)
 bp = Blueprint("student", __name__)
@@ -248,7 +250,8 @@ def get_source(source_id):
         if src is None:
             return _bad("Source not found", 404)
         cur.execute(
-            """SELECT id, page_no, storage_path, image_hash, extracted_text, user_edited
+            """SELECT id, page_no, storage_path, image_hash, extracted_text,
+                      user_edited, confidence
                  FROM student_source_pages
                 WHERE source_id = %s
              ORDER BY page_no""",
@@ -272,6 +275,14 @@ def get_source(source_id):
                         "image_hash": p[3],
                         "extracted_text": p[4],
                         "user_edited": p[5],
+                        "confidence": float(p[6]) if p[6] is not None else None,
+                        # Below the threshold the student is asked to check the
+                        # page before anything is generated from it (spec §8.1).
+                        "needs_review": (
+                            p[6] is not None
+                            and float(p[6]) < config.STUDENT_CONFIDENCE_THRESHOLD
+                            and not p[5]
+                        ),
                     }
                     for p in pages
                 ],
@@ -478,6 +489,165 @@ def upload_pdf(source_id):
             (page_total, source_id),
         )
     return jsonify({"source_id": source_id, "page_count": page_total}), 201
+
+
+# ---------------------------------------------------------------------------
+# Extraction (Phase 2)
+# ---------------------------------------------------------------------------
+
+
+@bp.route(f"{API}/sources/<source_id>/extract", methods=["POST"])
+@csrf_exempt
+@require_auth
+@rate_limit("60 per hour")
+def start_extraction(source_id):
+    """Queue extraction for a source.
+
+    Returns 202 with a job id. A 20-page scan cannot finish inside a request
+    (spec §5.5), so the app polls the status endpoint and the student is free
+    to leave the screen.
+
+    The daily page limit is checked here rather than in the worker, so the
+    student is told immediately instead of watching a scan start and die.
+    """
+    with student_cursor() as cur:
+        cur.execute("SELECT status, page_count FROM student_sources WHERE id = %s", (source_id,))
+        source = cur.fetchone()
+        if source is None:
+            return _bad("Source not found", 404)
+
+        if source[0] == "extracting":
+            cur.execute(
+                "SELECT id FROM student_jobs WHERE source_id = %s AND type = 'extract' "
+                "AND status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1",
+                (source_id,),
+            )
+            running = cur.fetchone()
+            if running:
+                # Idempotent: a double tap returns the job already in flight
+                # rather than paying for the same pages twice.
+                return jsonify({"job_id": running[0], "status": "already running"}), 202
+
+        cur.execute(
+            "SELECT count(*) FROM student_source_pages "
+            "WHERE source_id = %s AND extracted_text IS NULL",
+            (source_id,),
+        )
+        pending = int(cur.fetchone()[0])
+        if pending == 0:
+            return _bad("Every page of this source is already extracted", 409)
+
+        try:
+            usage.check_allowance(cur, g.user_id, pending)
+        except usage.UsageLimitExceeded as exc:
+            return jsonify({"error": str(exc), "scope": exc.scope, "limit": exc.limit}), 429
+
+        cur.execute(
+            "INSERT INTO student_jobs (user_id, source_id, type, status) "
+            "VALUES (%s, %s, 'extract', 'queued') RETURNING id",
+            (g.user_id, source_id),
+        )
+        job_id = cur.fetchone()[0]
+        cur.execute(
+            "UPDATE student_sources SET status = 'extracting', "
+            "updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+            (source_id,),
+        )
+
+    from workers.student_tasks import extract_source
+
+    if config.FEATURE_ASYNC_TASKS:
+        extract_source.delay(g.user_id, source_id, job_id)
+    else:
+        # Synchronous only as a development convenience. Real scans must not
+        # run this way: a 20-page source will outlive any request timeout.
+        logger.warning("FEATURE_ASYNC_TASKS is off; extracting synchronously")
+        extract_source(g.user_id, source_id, job_id)
+
+    return jsonify({"job_id": job_id, "pages_queued": pending, "status": "queued"}), 202
+
+
+@bp.route(f"{API}/sources/<source_id>/status", methods=["GET"])
+@require_auth
+def extraction_status(source_id):
+    """Progress for the processing screen: safe to leave and come back to."""
+    with student_cursor(commit=False) as cur:
+        cur.execute("SELECT status FROM student_sources WHERE id = %s", (source_id,))
+        source = cur.fetchone()
+        if source is None:
+            return _bad("Source not found", 404)
+
+        cur.execute(
+            "SELECT count(*) FILTER (WHERE extracted_text IS NOT NULL), count(*) "
+            "FROM student_source_pages WHERE source_id = %s",
+            (source_id,),
+        )
+        done, total = cur.fetchone()
+
+        cur.execute(
+            "SELECT id, status, error, provider, model, tokens_in, tokens_out "
+            "FROM student_jobs WHERE source_id = %s AND type = 'extract' "
+            "ORDER BY created_at DESC LIMIT 1",
+            (source_id,),
+        )
+        job = cur.fetchone()
+
+    return (
+        jsonify(
+            {
+                "source_status": source[0],
+                "pages_total": int(total or 0),
+                "pages_extracted": int(done or 0),
+                "job": (
+                    {
+                        "id": job[0],
+                        "status": job[1],
+                        "error": job[2],
+                        "provider": job[3],
+                        "model": job[4],
+                        "tokens_in": job[5],
+                        "tokens_out": job[6],
+                    }
+                    if job
+                    else None
+                ),
+            }
+        ),
+        200,
+    )
+
+
+@bp.route(f"{API}/pages/<page_id>/text", methods=["PUT"])
+@csrf_exempt
+@require_auth
+def update_page_text(page_id):
+    """Save the student's correction to one page (spec §9, "check the text").
+
+    Marks the page user_edited, which clears the needs-review flag and tells
+    Phase 3 to generate from the corrected text rather than the model's.
+    """
+    data = request.get_json(silent=True) or {}
+    text = data.get("extracted_text")
+    if text is None:
+        return _bad("extracted_text is required")
+    if not isinstance(text, str):
+        return _bad("extracted_text must be a string")
+    if len(text) > 100_000:
+        return _bad("extracted_text is too long", 413)
+
+    with student_cursor() as cur:
+        cur.execute(
+            """UPDATE student_source_pages
+                  SET extracted_text = %s, user_edited = true,
+                      updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s
+            RETURNING id, page_no, user_edited""",
+            (text, page_id),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return _bad("Page not found", 404)
+    return jsonify({"id": row[0], "page_no": row[1], "user_edited": row[2]}), 200
 
 
 # ---------------------------------------------------------------------------

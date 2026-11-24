@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>{% block title %}AnalytIQ{% endblock %} · AnalytIQ</title>
+  <!-- viewport-fit=cover is what makes env(safe-area-inset-*) resolve to real
+       values on a notched phone; without it the tab bar sits under the home
+       indicator. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#111827" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+
+  <!-- styles.css first: student.css consumes its :root tokens and defines no
+       colours of its own (docs/DECISIONS.md D-004). -->
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <link rel="stylesheet" href="/static/css/student.css" />
+
+  <!-- Same load order as templates/base.html; see the comment there. -->
+  <script src="/static/js/api-helper.js?v=2.6"></script>
+  <script src="/static/js/constants.js?v=2.6"></script>
+  <script src="/static/js/api-client.js?v=2.6"></script>
+  <script src="/static/js/ui-states.js?v=2.6"></script>
+  <script src="/static/js/offline-detector.js?v=2.6"></script>
+  {% block extra_head %}{% endblock %}
+</head>
+<body>
+  <div class="stu-shell">
+    <header class="stu-header">
+      {% block header %}<h1>{% block heading %}AnalytIQ{% endblock %}</h1>{% endblock %}
+    </header>
+
+    <main class="stu-main" id="stu-main">
+      {% block content %}{% endblock %}
+    </main>
+
+    <nav class="stu-tabs" aria-label="Student navigation">
+      <a class="stu-tab" href="/student/home" {% block tab_home %}{% endblock %}>Home</a>
+      <a class="stu-tab" href="/student/scan" {% block tab_scan %}{% endblock %}>Scan</a>
+      <a class="stu-tab" href="/student/sources" {% block tab_sources %}{% endblock %}>Decks</a>
+    </nav>
+  </div>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,288 @@
+/* ===========================================================================
+   AnalytIQ Mobile — student app styles
+
+   Mobile-first, one thumb, large tap targets (spec §9).
+
+   This sheet defines NO colours, fonts, radii or spacing of its own. Every
+   value comes from the :root tokens in styles.css, which is what keeps the
+   student app visibly the same product as the professor one and means a
+   palette change moves both (docs/DECISIONS.md D-004).
+
+   Why a separate sheet rather than extending styles.css: that sheet is
+   desktop-first with mobile overrides bolted on, which is the wrong direction
+   for a phone. These are new layouts on the shared token layer, not a retrofit.
+   =========================================================================== */
+
+/* --- Shell ---------------------------------------------------------------
+   100dvh, not 100vh: on iOS Safari the toolbar collapses on scroll and a vh
+   unit leaves a gap at the bottom of a fixed layout.
+   The safe-area insets keep the tab bar clear of the home indicator. */
+.stu-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
+}
+
+.stu-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: calc(var(--spacing-md) + env(safe-area-inset-top, 0px))
+           var(--spacing-md) var(--spacing-md);
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.stu-header h1 {
+  font-size: var(--font-size-lg);
+  line-height: var(--line-height-tight);
+  margin: 0;
+  flex: 1;
+  /* A long lecture title must not push the actions off a 320px screen. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stu-main {
+  flex: 1;
+  padding: var(--spacing-md);
+  /* 16px side gutter on the narrowest phones, wider once there is room. */
+  max-width: 48rem;
+  width: 100%;
+  margin: 0 auto;
+}
+
+/* --- Tab bar --------------------------------------------------------------
+   Fixed to the bottom because that is where a thumb rests. 56px rows clear
+   the 44px minimum comfortably. */
+.stu-tabs {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border-color);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  z-index: 20;
+}
+
+.stu-tab {
+  flex: 1;
+  min-height: 3.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  text-decoration: none;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.stu-tab[aria-current="page"] { color: var(--color-primary); }
+
+/* --- Buttons --------------------------------------------------------------
+   min-height 48px: comfortably above the 44px tap target minimum, with room
+   for a glove or a moving train. */
+.stu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-xs);
+  min-height: 3rem;
+  padding: 0 var(--spacing-lg);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition-fast), opacity var(--transition-fast);
+}
+
+.stu-btn--primary { background: var(--color-primary); color: var(--color-white); }
+.stu-btn--primary:hover:not(:disabled) { background: var(--color-primary-hover); }
+.stu-btn--ghost {
+  background: transparent;
+  color: var(--text-primary);
+  border-color: var(--border-color);
+}
+.stu-btn--block { width: 100%; }
+.stu-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* --- Cards and lists ----------------------------------------------------- */
+.stu-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: var(--spacing-md);
+  margin-bottom: var(--spacing-md);
+}
+
+.stu-card__title {
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  margin: 0 0 var(--spacing-xs);
+}
+
+.stu-meta {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+/* --- Status pills --------------------------------------------------------- */
+.stu-pill {
+  display: inline-block;
+  padding: 0.15rem 0.6rem;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+.stu-pill--ok     { background: var(--color-success-bg); color: var(--color-success-text); }
+.stu-pill--warn   { background: var(--color-warning-bg); color: var(--color-warning-text); }
+.stu-pill--err    { background: var(--color-error-bg);   color: var(--color-error-text); }
+.stu-pill--info   { background: var(--color-info-bg);    color: var(--color-info-text); }
+
+/* --- Upload drop zone ----------------------------------------------------- */
+.stu-drop {
+  /* display:block matters: this is a <label>, which is inline by default, so
+     without it the dashed border wraps around the heading beside it instead
+     of forming its own box. */
+  display: block;
+  cursor: pointer;
+  margin-top: var(--spacing-sm);
+  border: 2px dashed var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: var(--spacing-xl) var(--spacing-md);
+  text-align: center;
+  background: var(--bg-card);
+}
+
+.stu-drop input[type="file"] { display: none; }
+
+/* Thumbnail strip of selected pages. Square tiles so a portrait photo and a
+   landscape slide sit on the same grid line. */
+.stu-thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-md);
+}
+
+.stu-thumb {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.stu-thumb img { width: 100%; height: 100%; object-fit: cover; }
+
+.stu-thumb__no {
+  position: absolute;
+  left: 0.25rem;
+  top: 0.25rem;
+  background: rgba(0, 0, 0, 0.6);
+  color: var(--color-white);
+  font-size: var(--font-size-xs);
+  padding: 0 0.35rem;
+  border-radius: var(--radius-sm);
+}
+
+/* --- Progress ------------------------------------------------------------- */
+.stu-progress {
+  height: 0.5rem;
+  background: var(--bg-secondary);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.stu-progress__bar {
+  height: 100%;
+  background: var(--color-primary);
+  transition: width var(--transition-normal);
+}
+
+/* --- Check-the-text editor ------------------------------------------------
+   One page per card: image above, text below. Stacked on a phone, side by
+   side once there is width for both to be readable. */
+.stu-page { display: grid; gap: var(--spacing-sm); }
+
+.stu-page__image {
+  width: 100%;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.stu-page__text {
+  width: 100%;
+  min-height: 10rem;
+  padding: var(--spacing-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
+  resize: vertical;
+}
+
+.stu-page__text:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-ring);
+}
+
+/* A page the model was unsure about. The border is deliberately loud: it is
+   the one thing on this screen the student must actually look at. */
+.stu-page--review { border-left: 3px solid var(--color-warning); padding-left: var(--spacing-sm); }
+
+.stu-empty {
+  text-align: center;
+  padding: var(--spacing-xl) var(--spacing-md);
+  color: var(--text-secondary);
+}
+
+.stu-error {
+  background: var(--color-error-bg);
+  color: var(--color-error-text);
+  border: 1px solid var(--color-error-border);
+  border-radius: var(--radius-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  margin-bottom: var(--spacing-md);
+}
+
+.stu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.stu-stack > * + * { margin-top: var(--spacing-md); }
+
+/* --- Wider screens --------------------------------------------------------
+   The phone layout is the real one; this only stops it looking stranded on a
+   laptop while a student checks text with a keyboard. */
+@media (min-width: 40rem) {
+  .stu-page { grid-template-columns: 1fr 1fr; align-items: start; }
+  .stu-page__text { min-height: 14rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stu-btn, .stu-progress__bar { transition: none; }
+}

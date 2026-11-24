@@ -15,7 +15,7 @@ celery_app = Celery(
     "analytiq",
     broker=REDIS_URL,
     backend=REDIS_URL,
-    include=["workers.tasks"],  # Import tasks module
+    include=["workers.tasks", "workers.student_tasks"],  # task modules
 )
 
 # Celery Configuration
@@ -47,6 +47,10 @@ celery_app.conf.task_routes = {
     "workers.tasks.generate_exercises_async": {"queue": "ai_tasks"},
     "workers.tasks.send_email_async": {"queue": "emails"},
     "workers.tasks.compute_exercise_quality_scores": {"queue": "ai_tasks"},
+    # Student extraction gets its own queue so a backlog of scans cannot sit
+    # behind professor work, and so its concurrency can be tuned against the
+    # AI budget independently (docs/DECISIONS.md D-007).
+    "workers.student_tasks.extract_source": {"queue": "student_extract"},
 }
 
 # Periodic task schedule (requires celery beat)

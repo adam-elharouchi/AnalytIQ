@@ -158,6 +158,37 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
 GEMINI_TIMEOUT = int(os.getenv("GEMINI_TIMEOUT", 60))  # seconds
 
+# ---------------------------------------------------------------------------
+# AnalytIQ Mobile — student extraction (Phase 2)
+# ---------------------------------------------------------------------------
+
+# Vision model for reading a page. Falls back to GEMINI_STUDENT_FALLBACK_MODEL
+# when the primary fails: with one provider configured (docs/DECISIONS.md
+# D-006) a second model is the real fallback, and it is the failure that
+# actually happened at the Luxor demo.
+GEMINI_STUDENT_MODEL = os.getenv("GEMINI_STUDENT_MODEL", "gemini-flash-latest")
+GEMINI_STUDENT_FALLBACK_MODEL = os.getenv("GEMINI_STUDENT_FALLBACK_MODEL", "gemini-2.5-flash")
+
+# Attempts per model before moving on, and the base for exponential backoff.
+STUDENT_AI_MAX_ATTEMPTS = int(os.getenv("STUDENT_AI_MAX_ATTEMPTS", 2))
+STUDENT_AI_BACKOFF_SECONDS = float(os.getenv("STUDENT_AI_BACKOFF_SECONDS", 1.0))
+
+# Pages below this confidence are flagged for the student to check (spec §8.1).
+STUDENT_CONFIDENCE_THRESHOLD = float(os.getenv("STUDENT_CONFIDENCE_THRESHOLD", 0.7))
+
+# Cost control (spec §5.6, docs/DECISIONS.md D-007). The daily limit is a
+# conservative default until Phase 2 has measured a real cost per page; the
+# monthly cap is the backstop that keeps a runaway from running up the bill.
+STUDENT_DAILY_PAGE_LIMIT = int(os.getenv("STUDENT_DAILY_PAGE_LIMIT", 30))
+STUDENT_MONTHLY_PAGE_CAP = int(os.getenv("STUDENT_MONTHLY_PAGE_CAP", 5000))
+
+# Test/staging switch: makes the primary model fail so the fallback path can be
+# exercised against the real API, not only against mocks. Never set in
+# production — config.validate() rejects it there.
+STUDENT_AI_FORCE_PRIMARY_FAILURE = (
+    os.getenv("STUDENT_AI_FORCE_PRIMARY_FAILURE", "False").lower() == "true"
+)
+
 # ============================================================================
 # EMAIL CONFIGURATION
 # ============================================================================
@@ -205,7 +236,10 @@ FEATURE_AI_EXERCISES = os.getenv("FEATURE_AI_EXERCISES", "True").lower() == "tru
 FEATURE_EMAIL_NOTIFICATIONS = os.getenv("FEATURE_EMAIL", "False").lower() == "true"
 FEATURE_ANALYTICS = os.getenv("FEATURE_ANALYTICS", "True").lower() == "true"
 FEATURE_CSRF_PROTECTION = os.getenv("FEATURE_CSRF", "True").lower() == "true"
-FEATURE_ASYNC_TASKS = os.getenv("FEATURE_ASYNC_TASKS", "False").lower() == "true"
+# Default ON since Phase 2: student extraction cannot run synchronously —
+# a 20-page scan outlives any request timeout (spec §5.5). The professor
+# product is frozen, so flipping this globally has no live blast radius.
+FEATURE_ASYNC_TASKS = os.getenv("FEATURE_ASYNC_TASKS", "True").lower() == "true"
 # Chunked PDF extraction (services/exercise_generator.py). DEFAULTS TO OFF —
 # merging the code that reads this flag must not change production behavior;
 # a dense chapter keeps silently truncating at PDF_CHUNK_SIZE until Adam
@@ -387,6 +421,12 @@ def validate_config():
     # Check Gemini API key if AI features enabled
     if FEATURE_AI_EXERCISES and not GEMINI_API_KEY:
         errors.append("GEMINI_API_KEY required when FEATURE_AI_EXERCISES is enabled")
+
+    # The forced-failure switch exists so the provider fallback can be tested
+    # against the real API. In production it would break every scan, so it is
+    # rejected rather than merely warned about.
+    if STUDENT_AI_FORCE_PRIMARY_FAILURE and os.getenv("FLASK_ENV") == "production":
+        errors.append("STUDENT_AI_FORCE_PRIMARY_FAILURE must not be set in production")
 
     # Check email config if notifications enabled
     if FEATURE_EMAIL_NOTIFICATIONS:

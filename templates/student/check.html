@@ -1,0 +1,30 @@
+{% extends "student/_base.html" %}
+{% block title %}Check the text{% endblock %}
+{% block heading %}Check the text{% endblock %}
+{% block tab_sources %}aria-current="page"{% endblock %}
+
+{% block content %}
+<div id="stu-error" class="stu-error" hidden></div>
+
+<!-- Shown while extraction is still running. Spec §9: safe to leave. -->
+<div id="check-processing" class="stu-card" hidden>
+  <h2 class="stu-card__title">Reading your pages…</h2>
+  <p class="stu-meta" id="check-progress-label">Starting…</p>
+  <div class="stu-progress"><div id="check-progress-bar" class="stu-progress__bar" style="width:0%"></div></div>
+  <p class="stu-meta" style="margin-top:0.75rem">
+    You can leave this screen. The pages keep processing and will be here when you come back.
+  </p>
+</div>
+
+<div id="check-failed" class="stu-card" hidden>
+  <h2 class="stu-card__title">That scan didn’t finish</h2>
+  <p class="stu-meta" id="check-failed-reason"></p>
+  <button id="check-retry" class="stu-btn stu-btn--primary" style="margin-top:0.75rem">Try again</button>
+</div>
+
+<div id="check-pages" class="stu-stack"></div>
+
+<div id="check-empty" class="stu-empty" hidden>Nothing to check yet.</div>
+{% endblock %}
+
+{% block scripts %}<script src="/static/js/student-check.js?v=1"></script>{% endblock %}

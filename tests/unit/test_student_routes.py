@@ -155,9 +155,10 @@ class TestSources:
 
     def test_get_source_lists_its_pages(self, client, student_cursor, cursor):
         cursor.fetchone.return_value = ("s-1", "Lecture 1", "page", "photos", "uploaded", 2)
+        # The 7th column is confidence, added with extraction in Phase 2.
         cursor.fetchall.return_value = [
-            ("pg-1", 1, "students/stu-1/s-1/1.jpg", "hash1", None, False),
-            ("pg-2", 2, "students/stu-1/s-1/2.jpg", "hash2", "text", True),
+            ("pg-1", 1, "students/stu-1/s-1/1.jpg", "hash1", None, False, None),
+            ("pg-2", 2, "students/stu-1/s-1/2.jpg", "hash2", "text", True, 0.92),
         ]
         resp = client.get("/api/v1/student/sources/s-1", headers=AUTH)
         assert resp.status_code == 200

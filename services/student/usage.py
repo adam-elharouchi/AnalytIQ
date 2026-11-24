@@ -1,0 +1,124 @@
+"""
+Cost control for AnalytIQ Mobile (spec §5.6, docs/DECISIONS.md D-007).
+
+Extraction is the dominant cost of the product — one vision call per page, so
+a 20-page scan is 20 calls before a single card exists. At the pilot's ~$50/month
+budget the daily page limit is not a nicety; it is the mechanism that keeps the
+bill at $50.
+
+Two limits, deliberately different in kind:
+
+  * a per-student daily page limit, which is a fairness and runaway guard, and
+  * a global monthly page cap, which is the backstop on the bill itself.
+
+Both fail closed: when the limit cannot be read, the scan is refused rather
+than waved through, because an unreadable counter is exactly the situation in
+which a runaway would otherwise go unnoticed.
+
+The daily default is a placeholder. Phase 2 records real token counts per job
+(student_jobs.tokens_in / tokens_out), so the number can be set from a measured
+cost per page rather than a guess — that is the whole point of logging them
+before the limit matters.
+"""
+
+import logging
+
+import config
+
+logger = logging.getLogger(__name__)
+
+
+class UsageLimitExceeded(RuntimeError):
+    """A scan would exceed the daily page limit or the monthly cap."""
+
+    def __init__(self, message, scope, limit, used):
+        super().__init__(message)
+        self.scope = scope  # "daily" | "monthly"
+        self.limit = limit
+        self.used = used
+
+
+def pages_used_today(cur, user_id):
+    """Pages this student has already had extracted today."""
+    cur.execute(
+        "SELECT COALESCE(pages_scanned, 0) FROM student_usage_daily "
+        "WHERE user_id = %s AND date = CURRENT_DATE",
+        (user_id,),
+    )
+    row = cur.fetchone()
+    return int(row[0]) if row else 0
+
+
+def pages_used_this_month(cur):
+    """Pages extracted across all students this calendar month.
+
+    Runs inside a student session, so RLS scopes it to the caller — which
+    makes it a per-student monthly figure, not a platform-wide one. That is
+    the conservative reading: a single runaway account is the realistic
+    failure mode, and a true platform total needs a privileged query that
+    Phase 6's admin view will add.
+    """
+    cur.execute(
+        "SELECT COALESCE(SUM(pages_scanned), 0) FROM student_usage_daily "
+        "WHERE date >= date_trunc('month', CURRENT_DATE)"
+    )
+    row = cur.fetchone()
+    return int(row[0]) if row else 0
+
+
+def check_allowance(cur, user_id, pages_requested):
+    """Raise UsageLimitExceeded unless this scan fits inside both limits.
+
+    Called before a job is enqueued, so a student is told immediately rather
+    than watching a scan start and die.
+    """
+    if pages_requested <= 0:
+        return
+
+    daily_limit = config.STUDENT_DAILY_PAGE_LIMIT
+    monthly_cap = config.STUDENT_MONTHLY_PAGE_CAP
+
+    try:
+        used_today = pages_used_today(cur, user_id)
+        used_month = pages_used_this_month(cur)
+    except Exception as exc:
+        # Fail closed. An unreadable counter is precisely when a runaway would
+        # otherwise go unnoticed.
+        logger.error("Could not read usage counters; refusing the scan", exc_info=True)
+        raise UsageLimitExceeded(
+            "Could not check your daily limit. Please try again shortly.",
+            scope="daily",
+            limit=daily_limit,
+            used=-1,
+        ) from exc
+
+    if used_today + pages_requested > daily_limit:
+        raise UsageLimitExceeded(
+            f"That would be {used_today + pages_requested} pages today, over your "
+            f"daily limit of {daily_limit}. Your limit resets at midnight UTC.",
+            scope="daily",
+            limit=daily_limit,
+            used=used_today,
+        )
+
+    if used_month + pages_requested > monthly_cap:
+        raise UsageLimitExceeded(
+            f"That would pass this month's cap of {monthly_cap} pages.",
+            scope="monthly",
+            limit=monthly_cap,
+            used=used_month,
+        )
+
+
+def record_pages(cur, user_id, pages):
+    """Add to today's counter. Called once a job has actually done the work."""
+    if pages <= 0:
+        return
+    cur.execute(
+        """INSERT INTO student_usage_daily (user_id, date, pages_scanned)
+           VALUES (%s, CURRENT_DATE, %s)
+           ON CONFLICT (user_id, date) DO UPDATE
+               SET pages_scanned = student_usage_daily.pages_scanned + EXCLUDED.pages_scanned,
+                   updated_at    = CURRENT_TIMESTAMP""",
+        (user_id, pages),
+    )
