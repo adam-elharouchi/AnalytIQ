@@ -1173,3 +1173,46 @@ against two deliberate regressions: moving the helpers out of
 recording fails the one that names it.
 
 **Tests: 1704 passed, 12 skipped, 0 failed.**
+
+---
+
+## 2026-11-25 — A domain nobody owns
+
+Adam mentioned in passing that the `myanalytiq.org` registration expires
+next month and he will not renew it. Two defaults in this codebase
+granted platform access by naming that domain.
+
+`detect_role_from_email()` returned `superadmin` for any
+`@myanalytiq.org` address, and it is reached on signup.
+`config.PLATFORM_OWNER_EMAIL` defaulted to `aelharouchi@myanalytiq.org`
+and carries unrestricted superadmin — past the guards that stop one
+superadmin impersonating or deleting another. Once the registration
+lapses, anyone can buy the domain, create the mailbox and walk in: via a
+new signup, or via a password reset or magic link for a `.org` account
+that already exists and is already approved.
+
+Both now say `.com`.
+
+**The part worth recording** is that the first answer was "superadmin is
+fine, I won't be needing it because of the pivot." True of Adam and
+irrelevant to the attacker — the grant stays in the code whether or not
+he uses it, and superadmin is not confined to the product being retired:
+`blueprints/superadmin.py:380` impersonates any user, students included,
+and the Phase 6 analytics layer reads past RLS by design. Saying that
+once, with the line numbers, changed the answer to "delete it".
+
+**Tested as a property.** Rather than pinning the two instances,
+`test_no_default_grants_anything_to_a_domain_we_do_not_own` walks the
+access-deciding defaults in `config.py` and fails on any mention of
+`myanalytiq.org`, so the next one is caught too. Restoring either
+original value fails the suite — checked both ways round. The suffix
+boundary is pinned as well, since `endswith` is what makes
+`a@myanalytiq.com.evil.test` safe.
+
+**An environment note, not a code one.** Three tests failed mid-session
+with 155 skips instead of the usual 12. Local Postgres had stopped, not
+a regression — `service postgresql start` and the documented `ALTER
+ROLE` brought it back and the suite was green. Worth knowing that the
+skip count is the tell: 12 is normal, 155 means no database.
+
+**Tests: 1706 passed, 12 skipped, 0 failed.**

@@ -41,10 +41,14 @@ an update.
 
 ## Two rules that do not bend
 
-1. **Never break the professor platform.** Not "probably fine" — check.
-   It shares `core/`, `templates/base.html`, the auth layer and the
-   database with the student app. If a change touches shared code, say
-   what you checked.
+1. **Do not break the professor platform by accident.** It is
+   *scheduled for removal* — Adam decided on 2026-11-25 that professors
+   are no longer part of the product (see `docs/NATIVE_APP_PLAN.md`) —
+   but removal is deliberate work that happens after the native app
+   ships, not something to start because this rule softened. Until
+   then it still runs, and it shares `core/`, `templates/base.html`,
+   the auth layer and the database with the student app. If a change
+   touches shared code, say what you checked.
 2. **Never commit secrets.** No keys, tokens or passwords in code,
    tests, fixtures, docs or commit messages. `.env` is not committed.
 
@@ -181,8 +185,22 @@ branch from the latest `main` rather than building on merged history.
 
 Do not decide these unilaterally; they are product calls.
 
-- **App Store publication.** The goal is a real iOS app. The PWA is
-  installable; Capacitor would wrap it, but building and signing need a
-  Mac and an Apple Developer account. Not started.
-- **DNS switch** (`myanalytiq.org` → `.com`) is parked until Adam
-  raises it.
+- **App Store publication** is now the plan of record, not an open
+  question: see `docs/NATIVE_APP_PLAN.md`. React Native + Expo, iOS and
+  Android, with Flask kept as a pure API server. Not started. The
+  sequencing decision in that document matters most — the web app is
+  removed *after* the native app ships, never before.
+- **The `.org` domain expires in December 2026 and Adam is not
+  renewing it.** The access grants that named it are gone (D-047), but
+  two things still point at it and need his action, not just a code
+  change:
+  - `MAIL_DEFAULT_SENDER` defaults to `adamelharouchi@myanalytiq.org`.
+    When the domain lapses its DNS records go with it, Resend can no
+    longer authenticate as that sender, and **magic-link sign-in stops
+    working** — silently, since sends simply start failing. Needs a
+    `.com` sender verified in Resend.
+  - `MARKETING_HOST` and `templates/marketing.html` serve the `.org`
+    institutional page. Dead once the domain goes; safe to delete.
+  - If the live platform-owner account is on a `.org` address, it must
+    move to `.com` or Render must set `PLATFORM_OWNER_EMAIL`, or owner
+    powers are lost on the next deploy.
