@@ -6,8 +6,9 @@
  *   data  — parsed JSON response body (or null)
  *   error — error message string (or null on success)
  *
- * Global 401 interceptor: redirects to auth.html?reason=session_expired
- * and clears auth tokens so the user gets a clear "session expired" message.
+ * Global 401 interceptor: clears the stored session and redirects to
+ * /login?reason=session_expired, so the user gets a clear message rather than
+ * an error rendered over an empty screen.
  *
  * Usage:
  *   const { ok, data, error } = await apiClient.get('/classes');

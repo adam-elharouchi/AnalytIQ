@@ -99,8 +99,51 @@ async function refreshAccessToken() {
     return window._refreshPromise;
 }
 
+/**
+ * The auth endpoints themselves. A 401 from one of these is a failed sign-in,
+ * not an expired session, so neither the refresh nor the redirect below
+ * applies: bouncing here would throw someone off the sign-in page at the
+ * exact moment they mistyped their password.
+ */
+function isAuthEndpoint(url) {
+    return ['/users/refresh', '/users/signin', '/users/signup',
+            '/users/forgot-password', '/auth/magic-link', '/auth/signin-methods']
+        .some(function (p) { return String(url).indexOf(p) !== -1; });
+}
+
+/**
+ * Send a signed-out visitor to the sign-in page.
+ *
+ * This mirrors what apiClient has always done on a 401 (see api-client.js);
+ * the student app is the one surface that never got it, because every student
+ * screen calls authFetch directly and none of them loads auth.js, so no
+ * requireAuth() guard ever runs there.
+ *
+ * Clearing the stored session first is the part that matters. The login page
+ * redirects away again while `currentUser` is still in localStorage, so
+ * leaving it behind turns this into a loop between the app and /login.
+ */
+function redirectToSignIn() {
+    if (typeof window === 'undefined' || !window.location) return;
+    // Already where we are sending them.
+    if ((window.location.pathname || '').indexOf('/login') !== -1) return;
+    // A screen can have several requests in flight; the first one wins.
+    if (window.__signInRedirect) return;
+    window.__signInRedirect = true;
+    try {
+        localStorage.removeItem('authToken');
+        localStorage.removeItem('refreshToken');
+        localStorage.removeItem('currentUser');
+    } catch (e) {
+        // Private mode can throw on localStorage; the redirect still matters.
+    }
+    var back = encodeURIComponent(window.location.href);
+    window.location.href = '/login?reason=session_expired&redirect=' + back;
+}
+
 // Authenticated fetch wrapper - adds JWT token + CSRF, and on a 401 transparently
-// refreshes the access token once and retries the request.
+// refreshes the access token once and retries the request. If no session can be
+// recovered, the caller is sent to sign in rather than handed the 401.
 async function authFetch(url, options = {}, _retried) {
     options.headers = options.headers || {};
     // Always set Content-Type for non-FormData requests (including unauthenticated ones like sign-in)
@@ -122,14 +165,19 @@ async function authFetch(url, options = {}, _retried) {
     const resp = await fetch(url, options);
     // Transparent refresh: on the first 401, try to mint a new access token and
     // retry once. Skip the auth endpoints themselves to avoid loops.
-    if (resp.status === 401 && !_retried
-        && url.indexOf('/users/refresh') === -1
-        && url.indexOf('/users/signin') === -1
-        && url.indexOf('/users/signup') === -1) {
-        const ok = await refreshAccessToken();
-        if (ok) {
-            return authFetch(url, options, true);
+    if (resp.status === 401 && !isAuthEndpoint(url)) {
+        if (!_retried) {
+            const ok = await refreshAccessToken();
+            if (ok) {
+                return authFetch(url, options, true);
+            }
         }
+        // The refresh produced no session, so there is nothing to be signed in
+        // as. Since D-045 the root IS the student app, which means a signed-out
+        // visitor meets this at the front door; returning the 401 to a caller
+        // that paints "Could not load your home screen" over an empty page is
+        // the worst possible first impression of the product.
+        redirectToSignIn();
     }
     return resp;
 }
