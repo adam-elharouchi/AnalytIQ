@@ -30,7 +30,7 @@
  *     Supabase uploads go straight to another origin.
  */
 
-var VERSION = 'v1';
+var VERSION = 'v2';
 var CACHE = 'analytiq-shell-' + VERSION;
 
 /* The app shell: enough to open to a usable screen with no network. The
