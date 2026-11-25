@@ -86,9 +86,9 @@ before.
 > Apple and Google settings exist).
 >
 > **What N2 needs from Adam first:** the bundle ID and Apple Team ID
-> (N0). **What N1 turned up that blocks a pilot:** production's default
-> rate limit of 50 requests an hour per route is below what one student
-> uses (D-052). **What the website rebuild in §7 must keep:**
+> (N0). **What N1 turned up:** production's default rate limit was 50
+> requests an hour, below one student's normal use; it is 1,000 now
+> (D-055). Check that Render does not override it. **What the website rebuild in §7 must keep:**
 > `/.well-known/*`, or email links stop opening the app (D-053).
 
 - Confirm every student route works with a bearer token and no cookies;

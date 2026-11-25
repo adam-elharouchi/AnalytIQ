@@ -1481,3 +1481,52 @@ set.
 Nothing sends notifications yet; that is N5. Reminders for due cards are
 better scheduled on the phone from each card's due date, which needs
 no server and no scheduler. Server push is for "your deck is ready".
+
+---
+
+## D-055 — The default rate limit is 1,000 an hour, not 50
+**Date:** 2026-11-25 · **Phase:** N1 · **Decided by:** Adam (took the proposed number)
+
+**Decided.** The production default, which applies to every route without
+its own limit, is 1,000 requests an hour and 10,000 a day, per account
+(or per IP for a request with no token, per D-052). It used to be 50 an
+hour and 200 a day. `RATE_LIMIT_HOUR` and `RATE_LIMIT_DAY` still
+override it.
+
+**Why.** Measured, not read off the config: with the limiter on, the 51st
+request in an hour returned 429. One student's evening goes past that:
+- solve polls every 1.5 s, for up to 80 polls;
+- the scan screen polls every 2 s;
+- every card reviewed is a request.
+
+That limit also covered Render's health probe and every page load.
+
+**Why 1,000.** A page load carries no token, so it is counted per IP, and
+a classroom on one network shares that count. 1,000 covers fifteen
+students opening the app thirty times each in an hour, which matches the
+spec's pilot of 10–15. For one signed-in student it is about one request
+every 3.6 s, sustained for an hour. The app polls faster than that only
+while a job runs, and jobs end.
+
+The routes that spend money (`/extract`, `/generate`, `/solve`,
+`/attempt`, `/mark`, sign-up, the magic link) keep their own, much
+tighter limits, and the daily caps (D-007, D-034) sit behind those. So
+this number protects the server from a runaway loop, not the AI budget.
+
+**Tested in a fresh process, because the suite could not test it at all.**
+The unit suite imports `config` before anything sets `FLASK_ENV`, so the
+whole suite ran on development's 2,000/hour. No test had ever exercised
+the production default. `tests/unit/test_default_rate_limit.py` builds the
+app in a subprocess with `FLASK_ENV=testing`, which is what production
+gets, and plays two realistic workloads against it:
+- an evening of solve polls and a 100-card review;
+- a classroom loading pages.
+
+Both fail at request 50 against the old numbers. A third test checks
+that a runaway loop is still stopped, exactly at the configured number.
+
+**Check in Render.** `.env.example` set `RATE_LIMIT_HOUR=50` and
+`RATE_LIMIT_DAY=200` explicitly. If the Render service's environment was
+filled from that file, those variables override this default and
+production keeps 50. They should be deleted from Render, or set to the
+new values.

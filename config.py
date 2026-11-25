@@ -74,9 +74,19 @@ SUSPICIOUS_PDF_PATTERNS = [
 # RATE LIMITING
 # ============================================================================
 
-# Default Rate Limits (much higher in development so localhost doesn't hit 429)
-_default_day = 200
-_default_hour = 50
+# Default Rate Limits — every route without its own limit (much higher in
+# development so localhost doesn't hit 429).
+#
+# 1,000/hour and 10,000/day per account, or per IP for a request with no
+# token (D-055). Was 50/hour and 200/day, which one student using the app
+# normally exceeds: solve polls every 1.5 s for up to 80 polls, the scan
+# screen every 2 s, and each reviewed card is a request. Page loads carry no
+# token, so a classroom on one network shares the per-IP count; 1,000 covers
+# fifteen students opening the app thirty times each. The routes that spend
+# money keep their own, much tighter limits, so this number guards the
+# server, not the AI budget. tests/unit/test_default_rate_limit.py.
+_default_day = 10000
+_default_hour = 1000
 if ENV == "development" or DEBUG:
     _default_day = 50000
     _default_hour = 2000

@@ -195,10 +195,14 @@ Do not decide these unilaterally; they are product calls.
   Android, with Flask kept as a pure API server. Not started. The
   sequencing decision in that document matters most — the web app is
   removed *after* the native app ships, never before.
-- **Production's default rate limit is 50 requests an hour** on every
-  route without its own limit (`RATE_LIMIT_HOUR`, 200/day). One student
-  polling a solve goes over it. N1 made limits per account (D-052) but
-  left the number alone: it is Adam's call, and it blocks a pilot.
+- **Check Render for `RATE_LIMIT_HOUR` / `RATE_LIMIT_DAY`.** The default
+  went from 50/hour to 1,000 (D-055), but `.env.example` used to set the
+  old values explicitly, and a Render variable copied from it would
+  override the new default.
+- **The unit suite runs on development's rate limits**, because `config`
+  is imported before `FLASK_ENV=testing` is set. A test that depends on a
+  production default has to build the app in a subprocess
+  (`tests/unit/test_default_rate_limit.py` shows how).
 - **The `.org` domain expires in December 2026 and Adam is not
   renewing it.** The access grants that named it are gone (D-047), but
   two things still point at it and need his action, not just a code

@@ -1311,3 +1311,27 @@ errors, the same 39 as `main`.
 
 **Tests: 1788 passed, 12 skipped, 0 failed** (1719 on `main` before N1;
 69 new), on Python 3.11 against a Postgres 14 built from empty.
+
+### Same day — the default rate limit (D-055)
+
+Adam took the proposed number. The production default is now 1,000
+requests an hour and 10,000 a day, per account, up from 50 and 200. The
+routes that spend money keep their own limits.
+
+**Proved first, then fixed.** The new test failed at request 50 on both
+realistic workloads (an evening of solving and reviewing, and a classroom
+loading pages), then passed with the change.
+
+**The finding underneath it.** The suite could never have caught this.
+`config` is imported during collection, before the test fixture sets
+`FLASK_ENV=testing`, so every test ran on development's 2,000/hour. The
+new test builds the app in a separate process to get production's
+numbers, and its first assertion checks that it really did.
+
+**For Adam to check:** `.env.example` set `RATE_LIMIT_HOUR=50` and
+`RATE_LIMIT_DAY=200` explicitly. If Render's environment was copied from
+it, those override the new default. They should be deleted from Render,
+or updated.
+
+
+**Tests: 1793 passed, 12 skipped, 0 failed.** flake8, black, bandit clean; mypy unchanged at 39.
