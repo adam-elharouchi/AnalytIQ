@@ -1242,3 +1242,242 @@ address, and `MARKETING_HOST` / `templates/marketing.html` still serve
 the `.org` institutional page. Neither grants access; both need Adam's
 action elsewhere (a verified sender in Resend, a Render variable) to be
 worth changing, and they are tracked as open in `CLAUDE.md`.
+
+---
+
+## D-048 — The native app is React Native + Expo, not a Capacitor wrapper
+**Date:** 2026-11-25 · **Phase:** N1 · **Decided by:** Adam (`docs/NATIVE_APP_PLAN.md`)
+
+**Decided.** The iOS and Android apps are built with React Native and Expo,
+against the existing `/api/v1` API. Flask stays as the API server.
+
+**Alternatives.** Capacitor around the existing pages, which is what
+`CLAUDE.md` assumed until #67. Fully native Swift and Kotlin.
+
+**Why.** Recorded now because the plan names the choice but no entry did,
+and it reverses an assumption written down in two places. Capacitor is
+the fastest route onto a phone, because it ships the website, and that
+is its problem. Apple turns away apps that are a website in a frame
+(guideline 4.2). The things the plan exists for are also native, not
+web: a real camera, tokens in the Keychain, local notifications. And
+the pages are server-rendered with relative API paths, so wrapping them
+needs the server's origin anyway. Swift and Kotlin would be two apps to
+write for one developer. Expo builds both from one codebase, and EAS
+signs iOS builds without a local Xcode setup.
+
+---
+
+## D-049 — Deleting an account takes a password, or a sign-in under ten minutes old
+**Date:** 2026-11-25 · **Phase:** N1 · **Decided by:** Adam (chose this option), Claude (how)
+
+**Decided.**
+- **Two ways to confirm.** `DELETE /api/users/delete` accepts the
+  account's password, or a token from a sign-in in the last
+  `ACCOUNT_DELETE_REAUTH_MINUTES` (default 10).
+- **Where the sign-in time comes from.** Only a real sign-in sets it:
+  `_issue_session` stamps an `auth_time` claim, and both password and
+  magic-link sign-in go through that function. A token from `/refresh`
+  never carries the claim, and neither does an impersonation token.
+- **A typed password is always checked.** The recent sign-in only
+  replaces a password left blank.
+- **A wrong password is 403, not 401.**
+
+**Why the window.** Apple requires in-app deletion for any app with
+sign-up. Every account has a password, but a student who only signs in
+by magic link may have forgotten theirs, and sending them through a
+password reset to delete is the kind of friction App Review rejects. A
+fresh magic link proves who they are as well as the password does.
+
+**Why not `iat`.** Every refresh mints a token with a new `iat`, so `iat`
+says nothing about when the person last proved who they are. A stolen
+refresh token would then become a fresh sign-in, and delete the account
+unchallenged.
+
+**Why a typed password is always checked.** Found by trying the screen
+in a browser, not by a test. The first version skipped the check
+entirely inside the window. A wrong password was ignored, and the
+account was deleted. Someone who types a password expects it to be
+checked. `test_a_wrong_password_is_refused_even_just_after_signing_in`
+fails against that first version.
+
+**Why 403.** Every client reads 401 as "your session ended". The web
+app's `authFetch` refreshes, retries, gets 401 again and signs the
+student out, so a typo ended the session it was meant to confirm. A
+native app's request layer would do the same. The professor profile
+page had this bug too. It is fixed by the same change, and `profile.js`
+needs nothing because it already shows any error message.
+
+**Not changed:** `PUT /api/users/password` returns 401 for a wrong current
+password and has the same problem. It is the professor platform's screen
+and out of N1's scope.
+
+---
+
+## D-050 — An account's files are deleted before its rows, and storage is read to the end
+**Date:** 2026-11-25 · **Phase:** N1 · **Decided by:** Claude
+
+**Decided.**
+- **Files first.** Account deletion calls
+  `storage.delete_student_files` before deleting the user row.
+- **A failure stops everything.** If the files cannot be listed or
+  removed, the endpoint returns 503 and deletes nothing.
+- **Listing reads to the end.** It pages through the bucket and only
+  removes once it has every path.
+
+**Why.** Spec §12 and Apple both require deletion to cover files. Before
+N1, the function that removes them existed from Phase 1 and was never
+called, so every deleted account left its photos and PDFs in storage. The
+database cascade cannot reach them; they are not rows.
+
+Files go first because the other order fails worse. Rows first, then a
+storage error, tells the student everything is gone. It also leaves files
+that no account owns and nothing can find, because the user id that
+named their folder no longer exists. Files first, then a database error,
+leaves an account the student can simply delete again.
+
+Paging was found while wiring this up. Supabase's `bucket.list` returns
+one page (100 by default) and gives no sign there is more, so a student
+with 101 scans would have kept the 101st. Paths are collected before any
+removal, because removing while paging shifts the offsets and skips
+files. Tested with 250 sources: going back to a single list call fails
+2 tests.
+
+---
+
+## D-051 — A build can be told it is too old
+**Date:** 2026-11-25 · **Phase:** N1 · **Decided by:** Claude
+
+**Decided.**
+- **The header.** A native app sends `X-AnalytIQ-App-Version` (and
+  `X-AnalytIQ-Platform`).
+- **The refusal.** Below `APP_MIN_VERSION`, any request is answered 426
+  with `code: update_required` and the store link.
+- **What stays open.** `GET /api/v1/app/config` (public) and
+  `/api/health` stay reachable, so an old build can find out why.
+- **What it never refuses.** No header, no minimum, or a malformed
+  version is let through.
+
+**Why.** A website updates on the next page load. An installed app does
+not, and some phones will run an old build for months. Without this, the
+first breaking API change leaves every old build with errors it cannot
+explain. The gate runs before authentication, so an old build with an
+expired token hears "update", not "sign in again", which would not help.
+
+A malformed version passes because refusing it would lock a build out
+over a mistake in its own header, and no server change could undo that
+for phones that already installed it. Browsers never send the header,
+so neither the web app nor the professor platform can meet the gate.
+
+**Also proved.** `tests/integration/test_native_client_contract.py`
+calls every `/api/v1/student/*` route as a phone does: bearer token
+only, with no Origin, cookie or CSRF token. It asserts that no route
+refuses the request at the door with 401, 403, 426 or a 5xx. The route
+list is read from the live URL map, so new routes are covered without
+anyone remembering to add them. Adding a gate that requires an Origin
+header fails 4 of its 5 tests.
+
+---
+
+## D-052 — Rate limits count accounts, not Wi-Fi networks
+**Date:** 2026-11-25 · **Phase:** N1 · **Decided by:** Claude, within the scope Adam approved
+
+**Decided.**
+- **Signed in.** Counted per account, from the verified token.
+- **Signing up, signing in, emailed links.** Counted per IP *and*
+  email, with the existing per-person rates. Each also has a looser
+  per-IP ceiling: sign-in 100 per minute, sign-up and magic link 50 per
+  hour, forgot-password 30 per hour.
+- **Anything else.** A request with no valid token is counted per IP,
+  as before.
+
+**Why.** Every limit counted per IP. On campus Wi-Fi or a phone network
+a whole class shares one address, so the fifth student to sign up in a
+lecture room was refused for an hour. One student's polling also spent
+the room's shared allowance. Per IP and email lets a student retry
+their own password without affecting the person next to them. The IP
+ceiling keeps one machine from trying unlimited addresses.
+
+The token's signature is verified, so a key cannot be forged to borrow
+someone else's allowance. Revocation is not checked here, because that
+costs a database read. A revoked token is still counted against its own
+account, which only ever limits that account.
+
+**Found, and not decided here.** Production's *default* limit, which
+applies to every route without its own, is 50 requests per hour (and 200
+per day). That is measured, not inferred: with the limiter on, the 51st
+request in an hour returns 429. Solve polls every 1.5 s for up to 80
+polls, and the scan screen polls every 2 s. One student using the app
+normally goes over 50 an hour, per account or not. Re-keying does not
+fix that, and the number is a product call. Recorded in `CLAUDE.md` and
+put to Adam.
+
+---
+
+## D-053 — The universal-link files are served from settings and 404 until set
+**Date:** 2026-11-25 · **Phase:** N1 · **Decided by:** Claude
+
+**Decided.** `/.well-known/apple-app-site-association` and
+`/.well-known/assetlinks.json` are built from `APPLE_TEAM_ID`,
+`IOS_BUNDLE_ID`, `ANDROID_PACKAGE_NAME` and
+`ANDROID_SHA256_CERT_FINGERPRINTS`. They claim only the paths the
+server emails: `/signin-link*` and `/reset-password*`, plus the `.html`
+form the reset email still uses. Until the settings exist, both answer a
+JSON 404.
+
+**Why.** A magic link opens the app, not Safari, only if the domain
+publishes this file. Otherwise the sign-in happens in Safari's storage
+and the app stays signed out. Before N1 the paths were not routed at
+all, so the frontend catch-all answered them with the student app's
+HTML and a 200. Proved: with the routes removed, the association path
+returns `200 text/html`.
+
+A 404 until configured, rather than a file naming a placeholder app,
+because Apple's CDN caches what it fetches. A wrong association
+published early can outlive its correction.
+
+A test asserts the emailed URLs still contain `/signin-link?token=` and
+`reset-password.html?token=`. If either moves, the association must
+move with it, or the email quietly goes back to opening Safari.
+
+This also means **`myanalytiq.com` must keep serving these two paths**
+after the plan's §7 rebuilds the site as a static marketing page.
+
+---
+
+## D-054 — One phone, one destination; the handover is a function, not a hole in RLS
+**Date:** 2026-11-25 · **Phase:** N1 · **Decided by:** Claude
+
+**Decided.**
+- **The table.** Migration 024 adds `student_devices`, with the same
+  RLS as every student table, and `POST`/`DELETE
+  /api/v1/student/devices`.
+- **One owner per phone.** `push_token` is unique across all accounts.
+- **The handover.** One `SECURITY DEFINER` function,
+  `student_claim_push_token(token)`, deletes *other* accounts' rows for
+  exactly the token the caller presents.
+
+**Why unique across accounts.** Alice signs out, Bob signs in on the same
+phone. If tokens were unique per account, Alice's row would stay, and
+her "your deck is ready" would keep arriving on Bob's phone.
+
+**Why a function.** Bob registering the token needs Alice's row gone,
+and RLS, correctly, does not let Bob see it. The options were:
+- **An owner-level query in Python.** An unscoped path around
+  `student_db`, which `CLAUDE.md` forbids.
+- **Dropping the unique constraint.** That brings back the leak.
+- **One narrow database function.** It can only delete, only rows
+  matching a token the caller already holds (issued to the app on that
+  phone), never the caller's own rows, and nothing at all without
+  `app.user_id`.
+
+It is still called through `student_cursor`. Its `search_path` is
+pinned, and `EXECUTE` is granted to `student_api` only.
+
+**Tested.** `tests/integration/test_student_devices.py`, real RLS.
+Removing the call fails the handover test. Bob signing out with Alice's
+token removes nothing, and the function refuses to run with no caller
+set.
+
+Nothing sends notifications yet; that is N5. Reminders for due cards are
+better scheduled on the phone from each card's due date, which needs
+no server and no scheduler. Server push is for "your deck is ready".

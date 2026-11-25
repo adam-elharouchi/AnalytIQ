@@ -1739,3 +1739,69 @@ def delete_solution(solution_id):
         if cur.rowcount == 0:
             return _bad("Solution not found", 404)
     return jsonify({"deleted": solution_id})
+
+
+# ---------------------------------------------------------------------------
+# Devices — where a push notification goes (N1, D-054)
+# ---------------------------------------------------------------------------
+
+DEVICE_PLATFORMS = ("ios", "android")
+MAX_PUSH_TOKEN = 512
+
+
+@bp.route(f"{API}/devices", methods=["POST"])
+@csrf_exempt
+@require_auth
+@rate_limit("60 per hour")
+def register_device():
+    """Record (or refresh) this phone as a place to send notifications.
+
+    The native app calls this after sign-in and on every launch, so
+    ``last_seen_at`` says which phones are still in use. Registering a token
+    another account holds moves it here: one phone, one destination, so a
+    student who signs out and hands the phone on does not keep receiving
+    their notifications on it (``student_claim_push_token``, migration 024).
+    """
+    data = request.get_json(silent=True) or {}
+    platform = (data.get("platform") or "").strip().lower()
+    token = (data.get("push_token") or "").strip()
+    app_version = (data.get("app_version") or "").strip()[:32] or None
+    if platform not in DEVICE_PLATFORMS:
+        return _bad("platform must be ios or android")
+    if not token:
+        return _bad("push_token is required")
+    if len(token) > MAX_PUSH_TOKEN:
+        return _bad(f"push_token must be {MAX_PUSH_TOKEN} characters or fewer")
+
+    with student_cursor() as cur:
+        cur.execute("SELECT student_claim_push_token(%s)", (token,))
+        cur.execute(
+            "INSERT INTO student_devices (user_id, platform, push_token, app_version) "
+            "VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (push_token) DO UPDATE SET platform = EXCLUDED.platform, "
+            "app_version = EXCLUDED.app_version, last_seen_at = NOW() "
+            "RETURNING id",
+            (g.user_id, platform, token, app_version),
+        )
+        device_id = cur.fetchone()[0]
+    return jsonify({"id": device_id, "platform": platform}), 200
+
+
+@bp.route(f"{API}/devices", methods=["DELETE"])
+@csrf_exempt
+@require_auth
+def unregister_device():
+    """Stop notifying this phone. Called on sign-out, before the token goes.
+
+    Answers 200 whether or not the token was registered: a sign-out must
+    never fail on this, and a phone that was never registered is already in
+    the state the caller wants.
+    """
+    data = request.get_json(silent=True) or {}
+    token = (data.get("push_token") or "").strip()
+    if not token:
+        return _bad("push_token is required")
+    with student_cursor() as cur:
+        cur.execute("DELETE FROM student_devices WHERE push_token = %s", (token,))
+        removed = cur.rowcount
+    return jsonify({"removed": removed}), 200

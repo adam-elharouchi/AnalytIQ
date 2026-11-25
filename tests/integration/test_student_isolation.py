@@ -46,6 +46,7 @@ STUDENT_TABLES = [
     "student_solutions",
     "student_attempts",
     "student_usage_daily",
+    "student_devices",
 ]
 
 

@@ -98,6 +98,11 @@ same shape: local and CI differ.
 | Python | 3.13 | **3.11** |
 | PostgreSQL | 16 | **14** |
 
+On Adam's Mac (Python 3.9, no Postgres) the reliable route is Docker:
+`python:3.11-slim` with the pinned requirements against
+`postgres:14-alpine`. That is CI's exact pair (see the N1 entry in
+`BUILD_LOG.md`).
+
 - **`black` on `PATH` is the wrong version.** It is 26.5.1; CI pins
   **23.12.1** (`requirements-dev.txt`). They disagree about formatting.
   Always `python -m black`, never bare `black`.
@@ -190,6 +195,10 @@ Do not decide these unilaterally; they are product calls.
   Android, with Flask kept as a pure API server. Not started. The
   sequencing decision in that document matters most — the web app is
   removed *after* the native app ships, never before.
+- **Production's default rate limit is 50 requests an hour** on every
+  route without its own limit (`RATE_LIMIT_HOUR`, 200/day). One student
+  polling a solve goes over it. N1 made limits per account (D-052) but
+  left the number alone: it is Adam's call, and it blocks a pilot.
 - **The `.org` domain expires in December 2026 and Adam is not
   renewing it.** The access grants that named it are gone (D-047), but
   two things still point at it and need his action, not just a code

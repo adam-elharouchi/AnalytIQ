@@ -214,6 +214,11 @@ GEMINI_PRICE_PER_MTOK_OUT = float(os.getenv("GEMINI_PRICE_PER_MTOK_OUT", 0) or 0
 # so the window in which a forwarded or logged URL is worth anything is small.
 MAGIC_LINK_EXPIRY_MINUTES = int(os.getenv("MAGIC_LINK_EXPIRY_MINUTES", 15))
 
+# How recent a sign-in counts as proof of identity for deleting the account,
+# in place of re-typing the password (D-049). A magic-link user may never have
+# used their password; a fresh link is as strong a proof as the password is.
+ACCOUNT_DELETE_REAUTH_MINUTES = int(os.getenv("ACCOUNT_DELETE_REAUTH_MINUTES", 10))
+
 # Test/staging switch: makes the primary model fail so the fallback path can be
 # exercised against the real API, not only against mocks. Never set in
 # production — config.validate() rejects it there.
@@ -353,6 +358,29 @@ FRONTEND_URL = os.getenv("FRONTEND_URL", "https://myanalytiq.com")
 MARKETING_HOST = os.getenv("MARKETING_HOST", "myanalytiq.org")
 APP_HOST = os.getenv("APP_HOST", "myanalytiq.com")
 SSO_REDIRECT_BASE_URL = FRONTEND_URL
+
+# ---------------------------------------------------------------------------
+# Native app (N1, docs/NATIVE_APP_PLAN.md)
+# ---------------------------------------------------------------------------
+# A shipped app cannot be force-updated, so the server has to be able to say
+# "this build is too old" (D-051). A native client sends its version in
+# X-AnalytIQ-App-Version; below APP_MIN_VERSION it gets a 426 telling it to
+# update. Empty means no minimum. Browsers never send the header, so the web
+# app is unaffected.
+APP_MIN_VERSION = os.getenv("APP_MIN_VERSION", "").strip()
+APP_STORE_URL_IOS = os.getenv("APP_STORE_URL_IOS", "").strip()
+APP_STORE_URL_ANDROID = os.getenv("APP_STORE_URL_ANDROID", "").strip()
+
+# Universal links / App Links (D-053): what lets a magic link in an email
+# open the app instead of Safari. All empty until the developer accounts and
+# the bundle ID exist; the /.well-known files 404 until then rather than
+# publishing an association to an app that does not exist.
+APPLE_TEAM_ID = os.getenv("APPLE_TEAM_ID", "").strip()
+IOS_BUNDLE_ID = os.getenv("IOS_BUNDLE_ID", "").strip()
+ANDROID_PACKAGE_NAME = os.getenv("ANDROID_PACKAGE_NAME", "").strip()
+ANDROID_SHA256_CERT_FINGERPRINTS = [
+    f.strip() for f in os.getenv("ANDROID_SHA256_CERT_FINGERPRINTS", "").split(",") if f.strip()
+]
 
 # ============================================================================
 # REDIS CACHING

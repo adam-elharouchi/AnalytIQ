@@ -87,6 +87,37 @@
   <button id="set-signout" class="stu-btn stu-btn--ghost stu-btn--block"
           style="margin-top:0.5rem">Sign out</button>
 </section>
+
+<!-- Account deletion (D-049, D-050). Apple rejects an app that lets people
+     sign up but not delete their account inside it, and this screen is what
+     the native settings screen will copy. -->
+<section class="stu-card" id="set-delete-card">
+  <div class="stu-card__title">Delete your account</div>
+  <p class="stu-meta" style="margin-top:0.3rem">
+    Removes your account, every scan, card, answer and review, and every
+    photo and PDF you uploaded. This cannot be undone.
+  </p>
+  <button id="set-delete-open" class="stu-btn stu-btn--ghost stu-btn--block"
+          type="button" style="margin-top:0.75rem">Delete my account</button>
+
+  <div id="set-delete-confirm" hidden style="margin-top:0.75rem">
+    <label class="stu-field">
+      <span class="stu-meta">Your password</span>
+      <input id="set-delete-password" class="stu-input" type="password"
+             autocomplete="current-password" />
+    </label>
+    <p class="stu-meta" style="margin-top:0.4rem">
+      Signed in with an emailed link and never set a password? Sign out, sign
+      in again with a link, and come back here within 10 minutes &mdash; you
+      can leave this blank.
+    </p>
+    <div id="set-delete-error" class="stu-error" hidden></div>
+    <button id="set-delete-go" class="stu-btn stu-btn--primary stu-btn--block"
+            type="button" style="margin-top:0.75rem">Delete everything</button>
+    <button id="set-delete-cancel" class="stu-btn stu-btn--ghost stu-btn--block"
+            type="button" style="margin-top:0.5rem">Keep my account</button>
+  </div>
+</section>
 {% endblock %}
 
-{% block scripts %}<script src="/static/js/student-settings.js?v=1"></script>{% endblock %}
+{% block scripts %}<script src="/static/js/student-settings.js?v=2"></script>{% endblock %}
