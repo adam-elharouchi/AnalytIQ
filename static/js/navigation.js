@@ -55,6 +55,21 @@ document.addEventListener('DOMContentLoaded', function () {
     `;
   }
 
+  /* A way into the student app from the platform (D-046).
+   *
+   * Shown to any signed-in account that is not a student, which is the
+   * same set that gets asked at /choose. A student has no platform to be
+   * on, so this nav never renders for them anyway — the condition is
+   * belt and braces.
+   *
+   * href="/" so it behaves like a link (middle-click, open in new tab),
+   * with a click handler that also records the preference so the next
+   * sign-in on this device lands in the app.
+   */
+  const studyLink = (isAuthenticated && userRole !== 'student')
+    ? `<li><a href="/" class="nav-study-link">Study</a></li>`
+    : '';
+
   // Build role-based navigation links
   let roleLinks = '';
   let commonLinks = '';
@@ -98,6 +113,7 @@ document.addEventListener('DOMContentLoaded', function () {
         <li><a href="/professor" ${currentPage === 'home' ? 'class="active"' : ''}>Home</a></li>
         ${roleLinks}
         ${commonLinks}
+        ${studyLink}
         ${userMenu}
       </ul>
     </div>
@@ -112,6 +128,16 @@ document.addEventListener('DOMContentLoaded', function () {
 
   const _mobileToggle = navbar.querySelector('.mobile-menu-toggle');
   if (_mobileToggle) _mobileToggle.addEventListener('click', toggleMobileMenu);
+
+  // Remember the switch as well as making it, so the next sign-in on this
+  // device goes to the app. Plain navigation still works if this does not
+  // run — the href is real.
+  const _study = navbar.querySelector('.nav-study-link');
+  if (_study) {
+    _study.addEventListener('click', function () {
+      if (typeof rememberSurface === 'function') rememberSurface(SURFACE_APP);
+    });
+  }
 
   navbar.querySelectorAll('.user-menu-item[data-nav-action]').forEach(function (item) {
     item.addEventListener('click', function () {

@@ -77,7 +77,9 @@
       }
 
       show('Signed in', 'Taking you to your cards…', false);
-      window.location.href = user.role === 'student' ? '/' : '/professor';
+      // One routing rule, not two. This used to carry its own copy of the
+      // role check, which is how the two sign-in paths could disagree.
+      window.location.href = homeForCurrentUser();
     } catch (e) {
       show('Something went wrong', 'Check your connection and ask for a new link.', true);
     }
