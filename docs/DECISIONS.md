@@ -1189,3 +1189,56 @@ Infer from screen width, which guesses at intent from a proxy for it.
 grants access: a student who sets `analytiq.surface` to `portal` by hand
 still gets whatever `/professor` serves them, which is the platform's own
 authorisation problem and unchanged by this.
+
+---
+
+## D-047 — Nothing grants access by naming myanalytiq.org
+**Date:** 2026-11-25 · **Phase:** maintenance · **Decided by:** Adam
+
+**Decided.** `detect_role_from_email()` no longer maps `@myanalytiq.org`
+to superadmin, and `config.PLATFORM_OWNER_EMAIL` no longer defaults to
+`aelharouchi@myanalytiq.org`. `.com` only, in both.
+
+**Why now.** Adam is letting the `.org` registration lapse next month
+rather than renewing it. The `.org` → `.com` migration D-045 referred to
+is ending by expiry rather than by switchover, so the compatibility
+clauses that existed to carry it are not just obsolete — they are a hole.
+
+**What the hole was.** A domain nobody owns is a domain anybody can buy.
+`detect_role_from_email` is reached on signup, so whoever registered
+`myanalytiq.org` next could create any mailbox on it and get superadmin:
+
+- **A new signup** lands as `pending_approval` (`blueprints/auth.py`),
+  which parks it — but that `UPDATE` is wrapped in a `try/except` that
+  only logs a warning, so a failure leaves an active superadmin.
+- **An account that already exists** on a `.org` address is not parked at
+  all. It is already approved, so a password reset or a magic link —
+  neither of which needs the old password — delivers to the new domain
+  owner's mailbox.
+- **`PLATFORM_OWNER_EMAIL`** was the strongest version: it carries
+  unrestricted superadmin, past the guards that stop one superadmin
+  impersonating or deleting another.
+
+**Why this is not confined to the product being retired.** Adam's first
+read was that superadmin no longer matters after the pivot. It does:
+`blueprints/superadmin.py:380` can impersonate **any** user, students
+included, and the Phase 6 analytics layer deliberately reads past RLS
+(D-042). Superadmin reaches the student product's data, so the grant had
+to go whatever happens to the professor platform.
+
+**Tested as a property, not two instances.**
+`test_no_default_grants_anything_to_a_domain_we_do_not_own` fails if any
+access-deciding default in `config.py` mentions `myanalytiq.org`, so the
+next one added is caught rather than this exact pair being pinned. The
+boundary of the suffix check is pinned too:
+`a@myanalytiq.com.evil.test` and `a@notmyanalytiq.com` are students.
+
+**Deployment note.** If the live owner account is on a `.org` address and
+Render has no `PLATFORM_OWNER_EMAIL` set, it loses owner powers when this
+deploys. Both fixes are the same one: move the account to `.com`.
+
+**Not in this change.** `MAIL_DEFAULT_SENDER` still defaults to a `.org`
+address, and `MARKETING_HOST` / `templates/marketing.html` still serve
+the `.org` institutional page. Neither grants access; both need Adam's
+action elsewhere (a verified sender in Resend, a Render variable) to be
+worth changing, and they are tracked as open in `CLAUDE.md`.

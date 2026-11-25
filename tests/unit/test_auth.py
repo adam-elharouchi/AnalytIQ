@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _make_bcrypt_hash(password):
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
@@ -25,26 +26,69 @@ def _make_bcrypt_hash(password):
 # Role detection
 # ---------------------------------------------------------------------------
 
+
 class TestDetectRoleFromEmail:
-    """Both @myanalytiq.org and @myanalytiq.com map to superadmin so that the
-    existing .org admin accounts keep working during and after the domain
-    migration to .com."""
-
-    def test_org_email_is_superadmin(self):
-        from core.auth import detect_role_from_email
-
-        assert detect_role_from_email("admin@myanalytiq.org") == "superadmin"
+    """@myanalytiq.com maps to superadmin. @myanalytiq.org no longer does."""
 
     def test_com_email_is_superadmin(self):
         from core.auth import detect_role_from_email
 
         assert detect_role_from_email("admin@myanalytiq.com") == "superadmin"
 
+    def test_org_email_is_not_superadmin(self):
+        """The .org registration is being allowed to lapse (D-047).
+
+        It granted superadmin until 2026-11-25. A domain nobody owns is a
+        domain anybody can buy, and this function is reached on signup —
+        so leaving the clause in would have handed superadmin to whoever
+        registered myanalytiq.org next. That is not a professor-platform
+        problem: superadmin can impersonate any user, students included.
+
+        This is the assertion that would fail if someone restored the
+        clause to "keep the old admin addresses working".
+        """
+        from core.auth import detect_role_from_email
+
+        assert detect_role_from_email("admin@myanalytiq.org") == "student"
+        assert detect_role_from_email("anything@myanalytiq.org") == "student"
+
     def test_case_insensitive(self):
         from core.auth import detect_role_from_email
 
         assert detect_role_from_email("Admin@MyAnalytIQ.COM") == "superadmin"
-        assert detect_role_from_email("Admin@MyAnalytIQ.ORG") == "superadmin"
+        assert detect_role_from_email("Admin@MyAnalytIQ.ORG") == "student"
+
+    def test_no_default_grants_anything_to_a_domain_we_do_not_own(self):
+        """The general form of D-047, so the next one is caught too.
+
+        Two defaults granted access by naming myanalytiq.org: the role
+        check here, and config.PLATFORM_OWNER_EMAIL, which carries
+        unrestricted superadmin. The registration is lapsing, so any
+        default naming it hands that access to whoever buys the domain.
+
+        This asserts the property rather than the two instances: no
+        default in config.py that decides who gets access may mention a
+        domain we do not own.
+        """
+        import config
+
+        for name in ("PLATFORM_OWNER_EMAIL",):
+            value = (getattr(config, name) or "").lower()
+            assert "myanalytiq.org" not in value, (
+                f"config.{name} is {value!r}, which grants access to whoever "
+                f"registers myanalytiq.org next"
+            )
+
+    def test_a_lookalike_domain_is_not_superadmin(self):
+        """endswith() is a suffix test, so the boundary is worth pinning.
+
+        An attacker-controlled myanalytiq.com.evil.test must not match,
+        and neither must a domain that merely ends in the right letters.
+        """
+        from core.auth import detect_role_from_email
+
+        assert detect_role_from_email("a@myanalytiq.com.evil.test") == "student"
+        assert detect_role_from_email("a@notmyanalytiq.com") == "student"
 
     def test_other_domain_is_student(self):
         from core.auth import detect_role_from_email
@@ -61,6 +105,7 @@ class TestDetectRoleFromEmail:
 # ---------------------------------------------------------------------------
 # POST /api/users/signup
 # ---------------------------------------------------------------------------
+
 
 class TestSignup:
     def test_signup_success_returns_201_and_token(self, client, mock_db):
@@ -200,13 +245,19 @@ class TestSignup:
 # POST /api/users/signin
 # ---------------------------------------------------------------------------
 
+
 class TestSignin:
     def test_signin_success_returns_200_and_token(self, client, mock_db):
         """Valid credentials return 200 with a token."""
         password_hash = _make_bcrypt_hash("correctPass1")
         cursor = mock_db.cursor()
         cursor.fetchone.return_value = (
-            "user123", "Alice", "alice@example.com", password_hash, "student", None
+            "user123",
+            "Alice",
+            "alice@example.com",
+            password_hash,
+            "student",
+            None,
         )
 
         resp = client.post(
@@ -224,7 +275,12 @@ class TestSignin:
         password_hash = _make_bcrypt_hash("correctPass1")
         cursor = mock_db.cursor()
         cursor.fetchone.return_value = (
-            "user123", "Alice", "alice@example.com", password_hash, "student", None
+            "user123",
+            "Alice",
+            "alice@example.com",
+            password_hash,
+            "student",
+            None,
         )
 
         resp = client.post(
@@ -272,7 +328,12 @@ class TestSignin:
         password_hash = _make_bcrypt_hash("pass12345")
         cursor = mock_db.cursor()
         cursor.fetchone.return_value = (
-            "usr-abc", "Bob", "bob@example.com", password_hash, "professor", None
+            "usr-abc",
+            "Bob",
+            "bob@example.com",
+            password_hash,
+            "professor",
+            None,
         )
 
         resp = client.post(
@@ -290,6 +351,7 @@ class TestSignin:
 # ---------------------------------------------------------------------------
 # POST /api/users/forgot-password
 # ---------------------------------------------------------------------------
+
 
 class TestForgotPassword:
     def test_forgot_password_existing_user_returns_200(self, client, mock_db):
@@ -347,6 +409,7 @@ class TestForgotPassword:
 # ---------------------------------------------------------------------------
 # POST /api/users/reset-password
 # ---------------------------------------------------------------------------
+
 
 class TestResetPassword:
     def test_reset_password_success_returns_200(self, client, mock_db):

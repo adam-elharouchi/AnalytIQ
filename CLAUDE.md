@@ -184,5 +184,17 @@ Do not decide these unilaterally; they are product calls.
 - **App Store publication.** The goal is a real iOS app. The PWA is
   installable; Capacitor would wrap it, but building and signing need a
   Mac and an Apple Developer account. Not started.
-- **DNS switch** (`myanalytiq.org` → `.com`) is parked until Adam
-  raises it.
+- **The `.org` domain expires in December 2026 and Adam is not
+  renewing it.** The access grants that named it are gone (D-047), but
+  two things still point at it and need his action, not just a code
+  change:
+  - `MAIL_DEFAULT_SENDER` defaults to `adamelharouchi@myanalytiq.org`.
+    When the domain lapses its DNS records go with it, Resend can no
+    longer authenticate as that sender, and **magic-link sign-in stops
+    working** — silently, since sends simply start failing. Needs a
+    `.com` sender verified in Resend.
+  - `MARKETING_HOST` and `templates/marketing.html` serve the `.org`
+    institutional page. Dead once the domain goes; safe to delete.
+  - If the live platform-owner account is on a `.org` address, it must
+    move to `.com` or Render must set `PLATFORM_OWNER_EMAIL`, or owner
+    powers are lost on the next deploy.

@@ -95,7 +95,13 @@ RATE_LIMIT_RESET_PASSWORD_PER_HOUR = int(os.getenv("RATE_LIMIT_RESET_PW", 5))
 
 # The platform owner has unrestricted superadmin access (can delete/impersonate
 # any account including other superadmins). Override via env var if needed.
-PLATFORM_OWNER_EMAIL = os.getenv("PLATFORM_OWNER_EMAIL", "aelharouchi@myanalytiq.org")
+#
+# .com, not .org (D-047). This default used to be aelharouchi@myanalytiq.org.
+# That registration is being allowed to lapse, and a default naming a domain
+# nobody owns is the strongest form of the hole D-047 closes: whoever bought
+# myanalytiq.org could create that exact mailbox and inherit unrestricted
+# access to every account on the platform.
+PLATFORM_OWNER_EMAIL = os.getenv("PLATFORM_OWNER_EMAIL", "aelharouchi@myanalytiq.com")
 
 # ============================================================================
 # SECURITY

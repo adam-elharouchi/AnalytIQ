@@ -85,9 +85,19 @@ def detect_role_from_email(email):
     if not email:
         return "student"
     email_lower = email.lower()
-    # Both .org and .com map to superadmin during and after the .org → .com
-    # domain migration; either address grants superadmin access.
-    if email_lower.endswith("@myanalytiq.org") or email_lower.endswith("@myanalytiq.com"):
+    # .com only. myanalytiq.org used to grant superadmin too, for the
+    # .org → .com migration — and that migration is ending by letting the
+    # registration lapse rather than by switching over (D-047).
+    #
+    # A domain nobody owns is a domain anybody can buy. Leaving the clause
+    # in would have meant that whoever registered myanalytiq.org next could
+    # create any mailbox on it and reach superadmin here: directly for a
+    # new signup, or through a password reset or magic link for an account
+    # that already exists on a .org address. Superadmin is not confined to
+    # the professor platform — blueprints/superadmin.py can impersonate any
+    # user, students included, and the Phase 6 analytics read layer
+    # deliberately bypasses RLS.
+    if email_lower.endswith("@myanalytiq.com"):
         return "superadmin"
     return "student"  # Default to student
 
