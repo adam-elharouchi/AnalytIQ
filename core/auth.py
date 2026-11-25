@@ -116,6 +116,7 @@ def create_jwt_token(
     expires_hours=None,
     tenant_id=None,
     token_version=0,
+    auth_time=None,
 ):
     """
     Create a JWT token for an authenticated user.
@@ -128,6 +129,11 @@ def create_jwt_token(
         impersonator_id: If impersonating, the user_id of the super admin
         expires_hours: Override default expiry (e.g. 1 for short-lived impersonation tokens)
         tenant_id: For tenant_admin users, their scoped tenant (optional)
+        auth_time: Unix time the person actually proved who they are (a
+            password or a magic link). Set only by a real sign-in, never by a
+            refresh or an impersonation, so "signed in a few minutes ago" can
+            stand in for re-typing a password (D-049). ``iat`` cannot do that
+            job: every refresh mints a token with a new ``iat``.
 
     Returns:
         str: Encoded JWT token
@@ -149,6 +155,8 @@ def create_jwt_token(
         payload["impersonator_id"] = impersonator_id
     if tenant_id:
         payload["tenant_id"] = tenant_id
+    if auth_time is not None:
+        payload["auth_time"] = int(auth_time)
 
     return jwt.encode(payload, config.JWT_SECRET_KEY, algorithm=config.JWT_ALGORITHM)
 
@@ -465,6 +473,7 @@ def require_auth(f):
             g.user_email = payload.get("email", "")
             g.impersonator_id = payload.get("impersonator_id")
             g.tenant_id = payload.get("tenant_id")
+            g.auth_time = payload.get("auth_time")
         except jwt.ExpiredSignatureError:
             return jsonify({"error": "Token expired. Please sign in again."}), 401
         except jwt.InvalidTokenError:

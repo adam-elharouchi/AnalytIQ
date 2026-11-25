@@ -153,6 +153,62 @@
     });
   }
 
+  /* Account deletion (D-049, D-050).
+   *
+   * Plain fetch rather than authFetch on purpose. authFetch treats any 401 as
+   * an expired session and signs the student out, and this request must not
+   * be retried with a refreshed token: a refreshed token is never "a recent
+   * sign-in", so the retry would turn a magic-link user's valid delete into
+   * "password required".
+   */
+  function wireDelete() {
+    el.deleteOpen.addEventListener('click', function () {
+      el.deleteOpen.hidden = true;
+      el.deleteConfirm.hidden = false;
+      el.deletePassword.focus();
+    });
+    el.deleteCancel.addEventListener('click', function () {
+      el.deleteConfirm.hidden = true;
+      el.deleteOpen.hidden = false;
+      el.deletePassword.value = '';
+      el.deleteError.hidden = true;
+    });
+    el.deleteGo.addEventListener('click', deleteAccount);
+  }
+
+  async function deleteAccount() {
+    el.deleteGo.disabled = true;
+    el.deleteError.hidden = true;
+    try {
+      var resp = await fetch('/api/users/delete', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + (localStorage.getItem('authToken') || '')
+        },
+        body: JSON.stringify({ password: el.deletePassword.value })
+      });
+      var body = {};
+      try { body = await resp.json(); } catch (e) { /* empty */ }
+      if (!resp.ok) {
+        var message = body.error || 'Could not delete your account. Please try again.';
+        if (resp.status === 401) message = 'Your session has ended. Sign in again, then come back here.';
+        if (resp.status === 400) message = 'Enter your password, or sign in again with a link first.';
+        throw new Error(message);
+      }
+      // Gone on the server, so nothing on this device should outlive it:
+      // the session, the cached review queue, unsent ratings, the shell.
+      try { localStorage.clear(); } catch (e) { /* private mode */ }
+      var done = window.analytiqResetApp ? window.analytiqResetApp() : Promise.resolve();
+      await done;
+      window.location.href = '/login?reason=account_deleted';
+    } catch (e) {
+      el.deleteError.textContent = e.message;
+      el.deleteError.hidden = false;
+      el.deleteGo.disabled = false;
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     el = {
       error: document.getElementById('stu-error'),
@@ -170,13 +226,20 @@
       reset: document.getElementById('set-reset'),
       signout: document.getElementById('set-signout'),
       surfaceCard: document.getElementById('set-surface-card'),
-      surfaceSwitch: document.getElementById('set-surface-switch')
+      surfaceSwitch: document.getElementById('set-surface-switch'),
+      deleteOpen: document.getElementById('set-delete-open'),
+      deleteConfirm: document.getElementById('set-delete-confirm'),
+      deletePassword: document.getElementById('set-delete-password'),
+      deleteError: document.getElementById('set-delete-error'),
+      deleteGo: document.getElementById('set-delete-go'),
+      deleteCancel: document.getElementById('set-delete-cancel')
     };
 
     el.save.addEventListener('click', saveProfile);
     el.courseAdd.addEventListener('click', addCourse);
     wireInstall();
     wireSurfaceSwitch();
+    wireDelete();
 
     el.reset.addEventListener('click', function () {
       var done = window.analytiqResetApp ? window.analytiqResetApp() : Promise.resolve();

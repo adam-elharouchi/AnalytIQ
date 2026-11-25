@@ -17,6 +17,7 @@ Routes:
 
 import json
 import logging
+import time
 from datetime import datetime
 
 from flask import Blueprint, g, jsonify, request
@@ -24,6 +25,7 @@ from flask import Blueprint, g, jsonify, request
 import config
 import core.cache as cache
 import core.pagination as utils
+import core.storage as storage
 from core.audit import audit, audit_commit
 from core.auth import (
     bump_user_token_version,
@@ -335,13 +337,23 @@ def export_my_data():
 @csrf_exempt
 @require_auth
 def delete_user():
-    """Delete the caller's own account and all associated data.
+    """Delete the caller's own account, its rows and its stored files.
 
-    Account deletion is destructive and cascades across every child table, so we
-    re-confirm the caller's identity: a password-backed account must supply its
-    current password. SSO/LTI-only accounts (password_hash IS NULL) have no
-    password to check — the valid session token is the only credential they have —
-    so they are allowed through on the authenticated request alone.
+    Account deletion is destructive and cascades across every child table, so
+    the caller re-proves who they are first (D-049). A password-backed account
+    either supplies its current password or presents a token from a sign-in in
+    the last ``ACCOUNT_DELETE_REAUTH_MINUTES`` — which is how a student who
+    only ever signs in by magic link can delete without a password they may
+    never have used. Only a real sign-in stamps ``auth_time``; a refreshed or
+    impersonation token never counts as fresh. SSO/LTI-only accounts
+    (password_hash IS NULL) have no password to check, so the valid session
+    token is the only credential they have.
+
+    Files go before rows (D-050). The student's photos and PDFs live in
+    storage under ``students/<user_id>/``, outside the database, so the
+    cascade cannot reach them. If they cannot be removed, nothing is deleted
+    and the caller is told to try again: the other order would leave files no
+    account owns and nobody can find, after telling the student they were gone.
     """
     conn = None
     try:
@@ -349,14 +361,34 @@ def delete_user():
         conn = get_db_connection()
 
         stored_hash = user_repo.get_password_hash(conn, user_id)
-        if stored_hash:
-            data = request.get_json(silent=True) or {}
-            password = data.get("password") or data.get("currentPassword")
+        data = request.get_json(silent=True) or {}
+        password = data.get("password") or data.get("currentPassword")
+        # A password that was typed is always checked, recent sign-in or not.
+        # The window only stands in for a password that was left blank; it
+        # must never turn a wrong one into a yes (caught by trying it in a
+        # browser: a mistyped password deleted the account).
+        if stored_hash and (password or not _signed_in_recently()):
             if not password:
                 return jsonify({"error": "Password confirmation required"}), 400
             is_valid, _ = verify_password(password, stored_hash)
             if not is_valid:
-                return jsonify({"error": "Password is incorrect"}), 401
+                # 403, not 401. The caller IS signed in; they typed the wrong
+                # password. Every client treats 401 as "session expired" — the
+                # web app's authFetch refreshes and then signs the student out,
+                # and a native app's request layer will do the same — so a
+                # typo here used to end the session it was confirming.
+                return jsonify({"error": "Password is incorrect"}), 403
+
+        if not _delete_stored_files(user_id):
+            return (
+                jsonify(
+                    {
+                        "error": "We could not remove your uploaded files, so nothing "
+                        "was deleted. Please try again in a minute."
+                    }
+                ),
+                503,
+            )
 
         user_repo.delete_user(conn, user_id)
         audit(conn, "DELETE_USER", resource_type="user", resource_id=user_id)
@@ -369,6 +401,41 @@ def delete_user():
             conn.rollback()
         logger.error("Unexpected error: %s", e, exc_info=True)
         return jsonify({"error": "An unexpected error occurred. Please try again."}), 500
+
+
+def _signed_in_recently():
+    """True when this request's token comes from a sign-in within the window.
+
+    An impersonating superadmin never qualifies: they did not prove they are
+    this user, and deletion is the one action that cannot be undone.
+    """
+    if getattr(g, "impersonator_id", None):
+        return False
+    auth_time = getattr(g, "auth_time", None)
+    if not isinstance(auth_time, (int, float)):
+        return False
+    age = time.time() - auth_time
+    return 0 <= age <= config.ACCOUNT_DELETE_REAUTH_MINUTES * 60
+
+
+def _delete_stored_files(user_id):
+    """Remove the account's student files. True when it is safe to go on.
+
+    ``delete_student_files`` returns the count removed, or -1 when listing
+    the bucket failed. Storage that is not configured at all (local
+    development, the unit tests) holds no files for anyone, so there is
+    nothing to leave behind.
+    """
+    try:
+        removed = storage.delete_student_files(user_id)
+    except ValueError:
+        logger.warning("Storage not configured; no student files to delete for %s", user_id)
+        return True
+    if removed < 0:
+        logger.error("Account delete refused: student files for %s could not be listed", user_id)
+        return False
+    logger.info("Account delete: removed %d stored files for %s", removed, user_id)
+    return True
 
 
 @bp.route("/api/users/conversations", methods=["GET"])

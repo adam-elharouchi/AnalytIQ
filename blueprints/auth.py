@@ -9,6 +9,7 @@ Routes:
 """
 
 import logging
+import time
 import uuid
 from datetime import datetime
 
@@ -29,7 +30,7 @@ from core.auth import (
     verify_password,
 )
 from core.database import get_db_connection
-from core.extensions import csrf_exempt, limiter
+from core.extensions import csrf_exempt, get_client_ip, ip_and_email_key, limiter
 from repositories import auth_repository as auth_repo
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,8 @@ bp = Blueprint("auth", __name__)
 
 @bp.route("/api/users/signup", methods=["POST"])
 @csrf_exempt
-@limiter.limit("5 per hour")
+@limiter.limit("5 per hour", key_func=ip_and_email_key)
+@limiter.limit("50 per hour", key_func=get_client_ip)
 def signup():
     """Sign up a new user"""
     try:
@@ -245,6 +247,9 @@ def _issue_session(conn, user_id, name, user_email, role, tenant_id):
         email=user_email,
         tenant_id=tenant_id,
         token_version=_tv,
+        # The one place a real sign-in happens, for both password and magic
+        # link. A refresh deliberately does not carry this forward (D-049).
+        auth_time=time.time(),
     )
     resp = {
         "id": user_id,
@@ -262,7 +267,8 @@ def _issue_session(conn, user_id, name, user_email, role, tenant_id):
 
 @bp.route("/api/users/signin", methods=["POST"])
 @csrf_exempt
-@limiter.limit("10 per minute")
+@limiter.limit("10 per minute", key_func=ip_and_email_key)
+@limiter.limit("100 per minute", key_func=get_client_ip)
 def signin():
     """Sign in a user"""
     conn = None
@@ -411,7 +417,8 @@ def _send_reset_email(to_email, user_name, reset_link):
 
 @bp.route("/api/users/forgot-password", methods=["POST"])
 @csrf_exempt
-@limiter.limit("3 per hour")
+@limiter.limit("3 per hour", key_func=ip_and_email_key)
+@limiter.limit("30 per hour", key_func=get_client_ip)
 def forgot_password():
     """Handle forgot password request"""
     try:
@@ -582,7 +589,8 @@ def signin_methods():
 
 @bp.route("/api/auth/magic-link", methods=["POST"])
 @csrf_exempt
-@limiter.limit("5 per hour")
+@limiter.limit("5 per hour", key_func=ip_and_email_key)
+@limiter.limit("50 per hour", key_func=get_client_ip)
 def request_magic_link():
     """Email a single-use sign-in link.
 

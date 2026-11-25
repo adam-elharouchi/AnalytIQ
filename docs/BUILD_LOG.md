@@ -1216,3 +1216,122 @@ ROLE` brought it back and the suite was green. Worth knowing that the
 skip count is the tell: 12 is normal, 155 means no database.
 
 **Tests: 1706 passed, 12 skipped, 0 failed.**
+
+---
+
+## 2026-11-25 — N1: the API, ready for a phone
+
+The first step of `docs/NATIVE_APP_PLAN.md`. Server-side only, with no
+native code. When the Expo app starts in N2, everything it needs
+already exists and has tests.
+
+| File | What it is |
+|---|---|
+| `blueprints/users.py` | account deletion removes files too; password *or* a recent sign-in; 403 for a wrong password |
+| `core/auth.py`, `blueprints/auth.py` | `auth_time`, set by a real sign-in only |
+| `core/storage.py` | `delete_student_files` pages through the bucket |
+| `templates/student/settings.html`, `static/js/student-settings.js` | a Delete account card |
+| `blueprints/mobile.py` | `/api/v1/app/config`, the 426 version gate, the two `/.well-known` files |
+| `core/extensions.py` | rate limits keyed per account, or per IP+email when signing in |
+| `migrations/024_student_devices.sql`, `blueprints/student.py` | where push notifications will go |
+| `scripts/dump_schema_doc.py`, `docs/DATABASE_SCHEMA.md` | `student_devices`, and `magic_link_tokens`, which had been missing since migration 023 |
+
+Decisions D-048 to D-054.
+
+**Run the way CI runs, for the first time on this machine.** This Mac has
+Python 3.9 and no Postgres. Rather than adding another local-versus-CI
+gap to the five already recorded, the suite ran in a `python:3.11-slim`
+container with the pinned requirements, against a `postgres:14-alpine`
+container started empty. That is CI's Python and CI's Postgres, so the
+migrations were proved from nothing on the version that matters.
+
+**Every fix was broken on purpose to prove its test.** CLAUDE.md asks
+for this; here is each one:
+
+| Reverted to the old behaviour | Tests that fail |
+|---|---|
+| never call `delete_student_files` | 4 |
+| one `bucket.list` call, no paging | 2 |
+| `/refresh` stamps `auth_time` too | 1 |
+| ignore a typed password inside the window | 1 |
+| a gate that requires an `Origin` header | 4 of the 5 contract tests |
+| the `/.well-known` routes removed | 4, and the path serves `200 text/html` |
+| rate limits keyed per IP again | 3 |
+| skip `student_claim_push_token` | 1 |
+
+**What broke, and how it was caught.**
+
+1. *A wrong password deleted the account.* Found by using the screen in
+   a real browser, after every test was green. The first version
+   skipped the password check entirely for a sign-in under ten minutes
+   old, so a typed, wrong password was ignored. A typed password is now
+   always checked; the window only stands in for a blank one (D-049).
+   The test for it fails against the first version.
+2. *A wrong password signed the student out.* The endpoint answered
+   401, which every client reads as an expired session. `authFetch`
+   refreshed, retried, got 401 again and threw the student out. The
+   professor profile page has had this since the endpoint was written.
+   It is 403 now.
+3. *Deleting an account left every uploaded file behind.* The function
+   that removes them existed from Phase 1 and was never called (D-050).
+4. *That function would have stopped at 100 scans.* Supabase's listing
+   returns one page and gives no sign there is more.
+5. *iOS would have been handed HTML.* With no route,
+   `/.well-known/apple-app-site-association` fell through to the
+   catch-all and returned the student app with a 200 (D-053).
+6. *The schema-doc generator refused to run.* `magic_link_tokens`
+   (migration 023) was never added to it, so `DATABASE_SCHEMA.md` has
+   been a migration behind since Phase 5.
+7. *`.env.example` still suggested `owner@myanalytiq.org` as the
+   platform owner.* Copying it would have recreated exactly the hole
+   D-047 closed. It is `.com` now.
+
+**Found, and left for Adam.** Production's default rate limit is 50
+requests an hour on every route without its own limit. That is measured,
+not read off the config: the 51st request in an hour returns 429. Solve
+polls every 1.5 s, so one student solving one problem goes over it.
+Keying per account (D-052) stops a classroom sharing one allowance. It
+does not make one student's allowance big enough, and the number is a
+product call.
+
+**Not done, deliberately.** `MAIL_DEFAULT_SENDER` still defaults to the
+`.org` address. Switching the default before a `.com` sender is verified
+in Resend would break magic links today rather than in December.
+
+**Verified in a browser.** The app ran in the same Python 3.11 container
+against the test database. A throwaway account signed up and signed in;
+the settings screen showed the new card at phone width; a wrong password
+was refused and left the session intact; a blank password with a fresh
+sign-in deleted the account, cleared the device storage, and the same
+credentials then failed to sign in.
+
+**Gates.** flake8 and black (pinned 23.12.1) are clean. bandit with CI's
+config is clean at MEDIUM+, and pip-audit finds nothing. mypy reports 39
+errors, the same 39 as `main`.
+
+**Tests: 1788 passed, 12 skipped, 0 failed** (1719 on `main` before N1;
+69 new), on Python 3.11 against a Postgres 14 built from empty.
+
+### Same day — the default rate limit (D-055)
+
+Adam took the proposed number. The production default is now 1,000
+requests an hour and 10,000 a day, per account, up from 50 and 200. The
+routes that spend money keep their own limits.
+
+**Proved first, then fixed.** The new test failed at request 50 on both
+realistic workloads (an evening of solving and reviewing, and a classroom
+loading pages), then passed with the change.
+
+**The finding underneath it.** The suite could never have caught this.
+`config` is imported during collection, before the test fixture sets
+`FLASK_ENV=testing`, so every test ran on development's 2,000/hour. The
+new test builds the app in a separate process to get production's
+numbers, and its first assertion checks that it really did.
+
+**For Adam to check:** `.env.example` set `RATE_LIMIT_HOUR=50` and
+`RATE_LIMIT_DAY=200` explicitly. If Render's environment was copied from
+it, those override the new default. They should be deleted from Render,
+or updated.
+
+
+**Tests: 1793 passed, 12 skipped, 0 failed.** flake8, black, bandit clean; mypy unchanged at 39.

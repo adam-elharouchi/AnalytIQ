@@ -1,6 +1,6 @@
 # AnalytIQ Database Schema Reference
 
-46 tables in PostgreSQL (>= 13 -- `gen_random_uuid()` is used as a column default).
+48 tables in PostgreSQL (>= 13 -- `gen_random_uuid()` is used as a column default).
 
 The schema has a single home: the numbered SQL files in `migrations/`.
 `migrations/000_initial_schema.sql` creates all of it from nothing and each later
@@ -43,7 +43,7 @@ by `scripts/dump_schema_doc.py`; see the end of this file.
 
 ## Table index
 
-**Identity and accounts** -- [`users`](#users) · [`user_profiles`](#user_profiles) · [`user_settings`](#user_settings) · [`user_preferences`](#user_preferences) · [`password_resets`](#password_resets)
+**Identity and accounts** -- [`users`](#users) · [`user_profiles`](#user_profiles) · [`user_settings`](#user_settings) · [`user_preferences`](#user_preferences) · [`password_resets`](#password_resets) · [`magic_link_tokens`](#magic_link_tokens)
 
 **Multi-tenancy and SSO** -- [`tenants`](#tenants) · [`tenant_sso_providers`](#tenant_sso_providers)
 
@@ -61,7 +61,7 @@ by `scripts/dump_schema_doc.py`; see the end of this file.
 
 **Platform administration** -- [`platform_config`](#platform_config) · [`announcements`](#announcements) · [`ip_blocklist`](#ip_blocklist) · [`contact_submissions`](#contact_submissions) · [`audit_log`](#audit_log)
 
-**AnalytIQ Mobile (the student app)** -- [`student_profiles`](#student_profiles) · [`student_courses`](#student_courses) · [`student_sources`](#student_sources) · [`student_source_pages`](#student_source_pages) · [`student_jobs`](#student_jobs) · [`student_ai_logs`](#student_ai_logs) · [`student_cards`](#student_cards) · [`student_card_state`](#student_card_state) · [`student_card_reviews`](#student_card_reviews) · [`student_exercises`](#student_exercises) · [`student_solutions`](#student_solutions) · [`student_attempts`](#student_attempts) · [`student_usage_daily`](#student_usage_daily)
+**AnalytIQ Mobile (the student app)** -- [`student_profiles`](#student_profiles) · [`student_courses`](#student_courses) · [`student_sources`](#student_sources) · [`student_source_pages`](#student_source_pages) · [`student_jobs`](#student_jobs) · [`student_ai_logs`](#student_ai_logs) · [`student_cards`](#student_cards) · [`student_card_state`](#student_card_state) · [`student_card_reviews`](#student_card_reviews) · [`student_exercises`](#student_exercises) · [`student_solutions`](#student_solutions) · [`student_attempts`](#student_attempts) · [`student_usage_daily`](#student_usage_daily) · [`student_devices`](#student_devices)
 
 **Infrastructure** -- [`schema_migrations`](#schema_migrations)
 
@@ -164,6 +164,24 @@ Short-lived reset tokens, keyed by email rather than user_id. Rows are deleted o
 
 - Index `idx_password_resets_email`: `password_resets (email)`
 - Index `idx_password_resets_token`: `password_resets (token)`
+
+### `magic_link_tokens`
+
+Single-use emailed sign-in links (migration 023, D-040). Stored as a SHA-256 `token_hash`, never the token, because a magic link is a bearer credential: a dump of plain tokens would be a dump of live sessions. `used_at` is set by the exchange under `WHERE used_at IS NULL`, so two simultaneous exchanges cannot both succeed.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `email` | `VARCHAR(255)` | no |  |  |
+| `token_hash` | `VARCHAR(64)` | no |  |  |
+| `expires_at` | `TIMESTAMP` | no |  |  |
+| `used_at` | `TIMESTAMP` | yes |  |  |
+| `requested_ip` | `VARCHAR(45)` | yes |  |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+
+- Index `idx_magic_link_tokens_hash`: `magic_link_tokens (token_hash)`
+- Index `idx_magic_link_tokens_user_created`: `magic_link_tokens (user_id, created_at DESC)`
 
 ## Multi-tenancy and SSO
 
@@ -1043,6 +1061,24 @@ The cost control (spec §5.6, D-007, D-034). `pages_scanned` meters extraction a
 
 - Unique: `UNIQUE (user_id, date)`
 - Index `idx_student_usage_user_date`: `student_usage_daily (user_id, date)`
+
+### `student_devices`
+
+The phones a student is signed in on, for push notifications (N1, D-054). `push_token` is unique across all accounts -- one phone, one destination -- and `student_claim_push_token()` moves a token from another account when a phone changes hands, which RLS alone could not do. Nothing sends yet; that is N5.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(255)` | no | `(gen_random_uuid())` | **PK** |
+| `user_id` | `VARCHAR(255)` | no |  | FK&rarr;`users.user_id` CASCADE |
+| `platform` | `VARCHAR(20)` | no |  |  |
+| `push_token` | `VARCHAR(512)` | no |  |  |
+| `app_version` | `VARCHAR(32)` | yes |  |  |
+| `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+| `last_seen_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
+
+- Unique: `UNIQUE (push_token)`
+- Check: `CHECK (((platform)::text = ANY ((ARRAY['ios'::character varying, 'android'::character varying])::text[])))`
+- Index `idx_student_devices_user`: `student_devices (user_id)`
 
 ## Infrastructure
 

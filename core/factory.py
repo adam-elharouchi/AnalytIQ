@@ -448,6 +448,7 @@ def register_blueprints(app) -> None:
     from blueprints.portfolio import bp as portfolio_bp
     from blueprints.student import bp as student_bp
     from blueprints.student_analytics import bp as student_analytics_bp
+    from blueprints.mobile import bp as mobile_bp
 
     for bp in (
         health_bp,
@@ -467,6 +468,7 @@ def register_blueprints(app) -> None:
         portfolio_bp,
         student_bp,
         student_analytics_bp,
+        mobile_bp,
     ):
         app.register_blueprint(bp)
 

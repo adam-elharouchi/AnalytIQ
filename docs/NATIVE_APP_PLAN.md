@@ -1,6 +1,6 @@
 # AnalytIQ — the plan to become a native app
 
-**Status:** proposed, not started · **Written:** 2026-11-25 · **Owner:** Adam
+**Status:** N1 done (2026-11-25); N2 next · **Written:** 2026-11-25 · **Owner:** Adam
 
 The decision, in Adam's words: AnalytIQ becomes a native iOS and Android
 app. The professor platform goes away — "professors would no longer be a
@@ -43,7 +43,7 @@ professor blueprint** — checked; the only textual hit is a comment in
 lines of non-test Python and stands on `core.auth`, `core.database`,
 `core.extensions` and `core.student_db` only.
 
-So this is a client rewrite — 9 screens, ~3,400 lines of browser JS —
+So this is a client rewrite — 9 screens, ~2,200 lines of browser JS —
 against an API that already works, not a rebuild.
 
 ## 3. Sequencing: do not delete first
@@ -77,6 +77,19 @@ before.
 ## 5. Building the app
 
 ### N1 — make the API mobile-ready *(backend only, no native code)*
+
+> **Done 2026-11-25 — D-048 to D-054, `docs/BUILD_LOG.md`.** Account
+> deletion removes files and works for magic-link users; a contract test
+> calls every student route the way a phone does; `/api/v1/app/config`
+> and a 426 gate for old builds; rate limits per account; a
+> `student_devices` table; the `/.well-known` link files (404 until the
+> Apple and Google settings exist).
+>
+> **What N2 needs from Adam first:** the bundle ID and Apple Team ID
+> (N0). **What N1 turned up:** production's default rate limit was 50
+> requests an hour, below one student's normal use; it is 1,000 now
+> (D-055). Check that Render does not override it. **What the website rebuild in §7 must keep:**
+> `/.well-known/*`, or email links stop opening the app (D-053).
 
 - Confirm every student route works with a bearer token and no cookies;
   a native client sends no `Origin` the way a browser does, so check
@@ -177,7 +190,7 @@ dependency, and the smallest version of it can ship before the app does.
 
 ## 8. Effort
 
-9 screens, ~3,400 lines of client logic, auth, camera, offline, push,
+9 screens, ~2,200 lines of client logic, auth, camera, offline, push,
 two store setups. Working steadily, **6–10 weeks**. N1–N3 produces
 something real on a phone; N4–N6 is the long tail.
 
