@@ -1760,3 +1760,36 @@ and kombu moving together, not as a side effect of a crash.
 kombu runs on connect, with no server, and checks that all three are
 pinned. With kombu 5.7 installed it fails with the production error.
 Without the pin it fails too.
+
+---
+
+## D-062 — The deck reads the job's status before its items
+**Date:** 2026-11-27 · **Phase:** N3 (found in the first end-to-end run) · **Decided by:** Adam (go-ahead)
+
+**What happened.** On the first full run of the native app against
+production, Make cards finished with 3 cards stored, and the app said "No
+cards came out of these pages".
+- `GET /sources/<id>/deck` read the cards, then the exercises, then the
+  latest generate job, as separate statements.
+- Under READ COMMITTED each statement sees what was committed when it
+  starts. The worker commits the cards and `status='done'` in one
+  transaction.
+- A poll that landed during that commit saw zero cards and then `done`.
+  The app's rule, which is right, treats done-with-no-cards as a failure.
+
+**Decided.** Read the job first, then the items. If `done` is visible, the
+cards committed with it are visible to every later statement. The reverse
+interleaving (job still `running`, cards already there) only means the app
+polls once more.
+
+*Rejected: REPEATABLE READ for the request.* `student_cursor` already
+issues statements (role, `app.user_id`) before the route's first query.
+`SET TRANSACTION` must come first, so this would mean changing the shared
+student-isolation layer to fix one route. Ordering the reads fixes it
+locally, and the comment in the route says why.
+
+**Tested.** `tests/integration/test_deck_read_order.py` reproduces the
+race on a real Postgres. A worker connection holds the cards and `done`
+uncommitted, and commits straight after the request's first read past the
+source row. On the old order it fails with exactly the production symptom.
+On the new order it passes.

@@ -1566,3 +1566,34 @@ reported ready and answered a ping, in Docker.
 **Tests: 1824 passed, 13 skipped** (Python 3.11 + Postgres 14). The new
 dependency test fails with kombu 5.7 installed and fails with the pin
 removed. flake8 and black are clean.
+
+## 2026-11-27 — The first full run on production, and what it found
+
+With the worker running (D-061), Adam's new Gemini key in place and credit
+on its project, the native app ran the whole loop against production in
+the Simulator:
+- **Try again** on a failed scan started a new job, and the worker read
+  the page in about 15 s;
+- the check screen showed the photo beside accurate text;
+- **Make cards** produced 6 items, with 1 dropped by grounding;
+- **Review** showed the card window, the slide quote, **See the page**
+  and real FSRS intervals;
+- the rating was saved;
+- **Ask** answered and its citation was verified against page 1.
+
+Getting there exposed two production problems outside the code:
+- **The Gemini key was disabled by Google as leaked** (403). Adam
+  replaced it.
+- **The key's project had no prepaid credit** (402). Adam added credit.
+
+**Three bugs, being fixed:**
+1. **A false "No cards yet" right after Make cards.** It was a read-order
+   race in the deck route, fixed here (D-062) with a real-Postgres test
+   that reproduces it.
+2. **Home didn't refresh on returning to the tab** (app).
+3. **The keyboard covered the Ask box** (app).
+
+**Still to do:** maths shows as raw LaTeX in cards, answers and the check
+screen; and failed jobs show the model's raw error to the student.
+
+**Tests: 1825 passed, 13 skipped.** flake8 and black are clean.
