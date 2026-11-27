@@ -1393,10 +1393,32 @@ build against production:
 - **Fixed from the Simulator.** The reset screen had no way back to
   sign-in.
 
-**Not verified on the device:** the signed-in tabs, settings and sign-out.
-That needs a real account, and Claude does not sign in with real
-credentials. The session tests cover the logic, and Adam can check it by
-signing in.
+**Signed-in screens.** Adam signed in himself. After a rebuild the
+session came back from the Keychain, and Home ("You're signed in,
+Adam."), Scan and Settings (name, email, version) rendered correctly.
+Sign-out was left alone; its logic is covered by the session tests.
+
+### Same day — a dropped connection is retried once
+
+Adam's second sign-in failed with "Can't reach AnalytIQ" while the server
+was healthy. The Simulator's network log showed what happened:
+- iOS reused an HTTP/3 connection that had died during about 70 s idle,
+  with a VPN up.
+- The request failed at once with `NSURLErrorNetworkConnectionLost`
+  (-1005).
+- iOS does not retry a POST itself.
+
+The client now retries once, but only where repeating is harmless: every
+GET, sign-in and the session refresh. Sign-up, magic-link requests, using
+a single-use link and password resets are never repeated. They could
+create a duplicate, send two emails or spend the link.
+
+**Tests: 37 pass (11 new).** Each was broken on purpose and watched fail:
+- no retry at all
+- every POST retried
+- sign-in not retried
+- refresh not retried
+- three tries instead of two
 
 **Found: production does not offer email-link sign-in.**
 `/api/auth/signin-methods` answers `{"magic_link": false}`, so the app
