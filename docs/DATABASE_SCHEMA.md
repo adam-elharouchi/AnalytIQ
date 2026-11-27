@@ -1058,6 +1058,7 @@ The cost control (spec §5.6, D-007, D-034). `pages_scanned` meters extraction a
 | `created_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
 | `updated_at` | `TIMESTAMP` | yes | `CURRENT_TIMESTAMP` |  |
 | `answers_graded` | `INTEGER` | no | `0` |  |
+| `questions_asked` | `INTEGER` | no | `0` |  |
 
 - Unique: `UNIQUE (user_id, date)`
 - Index `idx_student_usage_user_date`: `student_usage_daily (user_id, date)`

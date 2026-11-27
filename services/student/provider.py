@@ -47,6 +47,7 @@ EXTRACT_PDF_PROMPT_VERSION = "extract_pdf.v1"
 GENERATE_PROMPT_VERSION = "generate_items.v2"
 SOLVE_PROMPT_VERSION = "solve_problem.v1"
 GRADE_PROMPT_VERSION = "grade_short.v1"
+ASK_PROMPT_VERSION = "ask_card.v1"
 
 #: Last-resort timeout if configuration is missing or nonsensical. A request
 #: with no timeout never returns, which is worse than one that fails.
@@ -578,3 +579,49 @@ def normalise_claims(parsed, point_count):
             }
         )
     return out
+
+
+# ---------------------------------------------------------------------------
+# Ask about this card (N3, D-058)
+# ---------------------------------------------------------------------------
+
+ASK_MAX_ANSWER_CHARS = 2000
+
+
+def ask_about_card(card, page_text, question, history=None):
+    """One question about one card. Returns ({"answer", "quote"}, meta).
+
+    Returns what the model *claims*: the quote is checked against the page by
+    the caller (services/student/ask.py), never trusted here.
+    """
+    turns = []
+    for turn in history or []:
+        who = "Student" if turn.get("role") == "user" else "Tutor"
+        turns.append(f"{who}: {turn.get('text', '')}")
+    text = (
+        _load_prompt(ASK_PROMPT_VERSION)
+        + "\n\n## The card\n\nFront: "
+        + str(card.get("front") or "")
+        + "\nBack: "
+        + str(card.get("back") or "")
+        + "\n\n## The page the card was made from\n\n"
+        + str(page_text or "(no page text available)")
+        + "\n\n## The conversation so far\n\n"
+        + ("\n".join(turns) if turns else "(none)")
+        + "\n\n## The student's question\n\n"
+        + str(question or "")
+        + "\n"
+    )
+
+    def _must_be_an_answer(result):
+        answer = (result or {}).get("answer")
+        if not isinstance(answer, str) or not answer.strip():
+            raise ProviderBadResponse("ask response had no answer")
+
+    parsed, meta = call_with_fallback(text, validate=_must_be_an_answer)
+    meta["prompt_version"] = ASK_PROMPT_VERSION
+    quote = parsed.get("quote")
+    return {
+        "answer": parsed["answer"].strip()[:ASK_MAX_ANSWER_CHARS],
+        "quote": quote.strip() if isinstance(quote, str) and quote.strip() else None,
+    }, meta

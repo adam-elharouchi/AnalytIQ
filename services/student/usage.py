@@ -195,3 +195,61 @@ def record_grading(cur, user_id, answers=1):
                    updated_at     = CURRENT_TIMESTAMP""",
         (user_id, answers),
     )
+
+
+# ---------------------------------------------------------------------------
+# Ask about this card (N3, D-058)
+# ---------------------------------------------------------------------------
+#
+# Per interaction, like marking, so it gets its own counter and cap for the
+# same reason (D-034): one activity must not use up another's allowance.
+
+
+def questions_asked_today(cur, user_id):
+    """Questions this student has already asked today."""
+    cur.execute(
+        "SELECT COALESCE(questions_asked, 0) FROM student_usage_daily "
+        "WHERE user_id = %s AND date = CURRENT_DATE",
+        (user_id,),
+    )
+    row = cur.fetchone()
+    return int(row[0]) if row else 0
+
+
+def check_question_allowance(cur, user_id):
+    """Raise UsageLimitExceeded unless one more question fits today.
+
+    Fails closed, like the others: an unreadable counter is when a runaway
+    would go unnoticed.
+    """
+    limit = config.STUDENT_DAILY_QUESTION_LIMIT
+    try:
+        used = questions_asked_today(cur, user_id)
+    except Exception as exc:
+        logger.error("Could not read the question counter; refusing", exc_info=True)
+        raise UsageLimitExceeded(
+            "Could not check your daily question limit. Try again shortly.",
+            scope="questions",
+            limit=limit,
+            used=-1,
+        ) from exc
+    if used + 1 > limit:
+        raise UsageLimitExceeded(
+            f"That's your {limit} questions for today. Ask again after midnight UTC.",
+            scope="questions",
+            limit=limit,
+            used=used,
+        )
+    return limit - used
+
+
+def record_question(cur, user_id):
+    """Add one to today's question counter, once the answer exists."""
+    cur.execute(
+        """INSERT INTO student_usage_daily (user_id, date, questions_asked)
+           VALUES (%s, CURRENT_DATE, 1)
+           ON CONFLICT (user_id, date) DO UPDATE
+               SET questions_asked = student_usage_daily.questions_asked + 1,
+                   updated_at      = CURRENT_TIMESTAMP""",
+        (user_id,),
+    )

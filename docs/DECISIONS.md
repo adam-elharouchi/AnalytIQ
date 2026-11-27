@@ -1609,3 +1609,70 @@ as two pull requests rather than one. The 426 `update_required` gate
 The `/.well-known` files still 404 until `APPLE_TEAM_ID` and the
 Android signing fingerprint exist as well. Those need the Apple
 Developer and Play accounts.
+
+---
+
+## D-058 — "Ask about this card": answers from the card's page, with a citation the server checks
+**Date:** 2026-11-27 · **Phase:** N3 · **Decided by:** Adam (N3 go-ahead)
+
+**Decided.**
+- **The route.** `POST /api/v1/student/cards/<id>/ask` takes `{question,
+  history}` and answers synchronously, like marking: one short call while
+  the student waits.
+- **The context.** The model sees the card and the extracted text of the
+  card's own page. It is asked to quote the sentence it relied on.
+- **The citation is built, not believed** (`services/student/ask.py`).
+  The quote is looked up in the page text with the same check Phase 3
+  uses for card quotes (`quote_is_grounded`). If it is found, the
+  citation is the page's own spelling of those words. If it is not
+  found, or is too short, there is no citation and the answer is
+  labelled as not from the page (`from_page: false`). This is the
+  project's main rule applied once more: ship the fact, not the claim.
+- **Limits.** A daily cap, `STUDENT_DAILY_QUESTION_LIMIT` (default 30).
+  It has its own counter, `student_usage_daily.questions_asked`
+  (migration 025), and fails closed like the others. The route is also
+  rate-limited to 10 a minute and 120 an hour. A failed model call costs
+  nothing.
+- **No conversation storage.** The app sends at most the last six turns
+  for context. Nothing about the conversation is written except the
+  counter and an `student_ai_logs` row (model, latency, prompt version),
+  never the question or the answer.
+
+**Why not store conversations.** It is less to secure, less to delete on
+account deletion, and nothing in N3 needs history across sessions. That
+can be added later if a reason appears.
+
+**Why a separate cap, not the page or marking allowance.** Same reason as
+D-034: one activity must not use up another's. A curious evening of
+questions should not stop tomorrow's scan.
+
+**Also.** `GET /review/queue` now returns `source_title` and
+`source_page_id` for each card. Both are additive. The app titles each
+card window with them and links to the page photo.
+
+---
+
+## D-059 — Offline review: refused ratings are dropped, only "try later" stops the replay
+**Date:** 2026-11-27 · **Phase:** N3 (app, adam-elharouchi/AnalytIQ-App) · **Decided by:** Adam (N3 go-ahead)
+
+The native app keeps the due queue in SQLite and replays ratings made
+offline before the next queue loads, as the PWA does with localStorage.
+One rule changes from the PWA.
+
+**The PWA's bug.** `flushPending` stops at the first failed replay to
+keep order, but "failed" included permanent refusals. A card deleted after
+it was rated offline answers 404 forever, so every rating queued behind it
+was stuck for good.
+
+**Decided.**
+- **Retried later:** a replay that fails for a transient reason. That
+  means no connection, 401 (signed out; the refresh handles it), 408, 429
+  or 5xx. The replay stops there, so order is kept and nothing is sent
+  twice.
+- **Dropped:** any other 4xx. The replay goes on.
+- **Not changed:** offline ratings are timed by the server when they
+  arrive, as the PWA's are. Sending the tap time would mean trusting the
+  phone's clock, which is a separate decision.
+
+Each rule has a test that fails when it is reverted. The tests are in the
+app repository (`__tests__/review.test.ts`, `__tests__/useReview.test.tsx`).

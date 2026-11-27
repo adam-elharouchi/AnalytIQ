@@ -1436,3 +1436,33 @@ activesupport 6.1.7.10 and concurrent-ruby 1.3.4 pinned, plus
 signing certificates. Building the generated `ios/AnalytIQ.xcworkspace`
 directly worked. EAS cloud builds avoid all of this once Adam has an
 Expo account.
+
+## 2026-11-27 — N3 part 3 (server): "Ask about this card" (D-058)
+
+| File | What it is |
+|---|---|
+| `blueprints/student.py` | `POST /cards/<id>/ask`; `source_title` and `source_page_id` on `/review/queue` |
+| `services/student/ask.py` | input cleaning; the citation built from the page text, never taken from the model |
+| `services/student/provider.py`, `prompts/ask_card.v1.md` | the call and its versioned prompt |
+| `services/student/usage.py`, `config.py` | `questions_asked` counter and a daily cap of 30, failing closed |
+| `migrations/025_student_questions.sql`, `docs/DATABASE_SCHEMA.md` | the counter column; the schema doc regenerated from a fresh database (one line changed) |
+
+**Broken on purpose, each watched fail:**
+
+| Broken | Failed |
+|---|---|
+| model's quote trusted | "not on the page is dropped", "too short" |
+| model's spelling shown | "uses the page's spelling" |
+| no daily limit | the 429 test and the count test |
+| a failed answer counted | "model failure is 503 and costs nothing" |
+| counter not incremented | unit count test and the real-database test |
+| limit off by one | unit 429 and the real-database limit test |
+| queue fields missing | "says which source and page" |
+
+**Tests: 1810 passed, 13 skipped** on Python 3.11 against Postgres 14
+(Docker), with 18 new: 13 unit, 2 integration on real Postgres under
+RLS, 1 queue test, and 2 existing tests updated. flake8 and black are
+clean. mypy is unchanged at 39.
+
+Not yet tried against production. It needs cards, cards need scanning,
+and scanning needs #74 and the Render worker.
