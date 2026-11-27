@@ -1437,6 +1437,47 @@ signing certificates. Building the generated `ios/AnalytIQ.xcworkspace`
 directly worked. EAS cloud builds avoid all of this once Adam has an
 Expo account.
 
+## 2026-11-27 — Background jobs were broken in production (D-060)
+
+Found by N3's first real scan from the native app, in the Simulator,
+against production:
+- the upload steps succeeded: create 201, signed URL 200, storage PUT 200,
+  register 201;
+- starting to read returned **500**.
+
+The Render log at that second showed:
+
+> `A rediss:// URL must have parameter ssl_cert_reqs …`
+
+The Redis URL is TLS, and Celery refused it. Every background job was
+failing, for the PWA and the professor platform as well. The Render
+project also has no worker service at all.
+
+| File | Change |
+|---|---|
+| `workers/celery_app.py` | `redis_tls_options()`: verified TLS (`CERT_REQUIRED`) for `rediss://` URLs, on broker and backend |
+| `blueprints/student.py` | `_dispatch()`: a failed hand-off marks the job failed, restores the source's status, and returns 503 with a plain message. `_job_in_flight()`: a job `queued` over 15 min is written off so a retry can start. Applied to extract, generate and solve |
+| tests | `tests/unit/test_job_dispatch.py` (9), `tests/integration/test_job_in_flight.py` (3), and three existing tests updated for the new in-flight row |
+
+**Broken on purpose, each watched fail:**
+
+| Broken | Failed |
+|---|---|
+| TLS settings removed (the production bug) | `test_celery_accepts_a_rediss_url` (reproduces the exact ValueError), `test_a_rediss_url_gets_verified_tls` |
+| hand-off exception not caught | the three 503 tests |
+| source status not restored | the three 503 tests |
+| lost job still joined | unit and integration write-off tests |
+| running jobs written off too | `test_a_long_running_job_is_left_alone`, `…actually_running_is_joined` |
+
+**Tests: 1804 passed, 13 skipped, 0 failed** on Python 3.11 against a
+fresh Postgres 14 (CI's pair, in Docker). flake8 and black (23.12.1) are
+clean. mypy is unchanged at 39.
+
+**Needs Adam, on Render.** Create the background worker: New →
+Background Worker, this repo, `main`, with the start command from
+`render.yaml` and the same environment as the web service. Until it
+exists, jobs are queued correctly but nothing runs them.
+
 ## 2026-11-27 — N3 part 3 (server): "Ask about this card" (D-058)
 
 | File | What it is |

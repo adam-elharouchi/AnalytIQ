@@ -58,7 +58,7 @@ class TestStartGeneration:
     def test_a_second_tap_returns_the_job_already_running(
         self, client, student_cursor, cursor, task
     ):
-        cursor.fetchone.side_effect = [("generating",), ("job-running",)]
+        cursor.fetchone.side_effect = [("generating",), ("job-running", "running", False)]
         resp = client.post("/api/v1/student/sources/s-1/generate", headers=AUTH)
         assert resp.status_code == 202
         assert resp.get_json()["job_id"] == "job-running"

@@ -1676,3 +1676,56 @@ was stuck for good.
 
 Each rule has a test that fails when it is reverted. The tests are in the
 app repository (`__tests__/review.test.ts`, `__tests__/useReview.test.tsx`).
+## D-060 — Background jobs: TLS to Redis, a failed hand-off fails cleanly, a lost job can be retried
+**Date:** 2026-11-27 · **Phase:** N3 (found testing the native app's scan) · **Decided by:** Adam (go-ahead)
+
+*(D-058 and D-059 are reserved for N3's Ask endpoint and offline review
+queue. They land with those pull requests.)*
+
+**What was found.** A real scan from the iPhone Simulator against
+production uploaded fine, then `POST /sources/<id>/extract` returned 500.
+The Render log shows the cause:
+
+> `ValueError: A rediss:// URL must have parameter ssl_cert_reqs`
+
+- **The URL.** Production's `REDIS_URL` is `rediss://` (TLS). Celery will
+  not build its Redis result backend from a TLS URL unless told how to
+  verify the certificate. So every `.delay()` raised: every scan,
+  generation, solve and queued email. That covers the PWA and the
+  professor platform too, not only the app.
+- **The order of writes.** The routes commit their job row *before*
+  calling `.delay()`. When the hand-off failed, the job stayed `queued`
+  and the source stayed `extracting` forever. A retry answered "already
+  running" for a job no worker would ever receive.
+- **No worker.** The Render project's Production environment has one
+  service, the web app. The `analytiq-worker` that `render.yaml`
+  describes was never created, so even a successful hand-off would sit in
+  the queue. Adam is adding it. It is a paid Render service, so it is his
+  call.
+
+**Decided.**
+1. **TLS in code.** `workers/celery_app.py` sets `broker_use_ssl` and
+   `redis_backend_use_ssl` to `{"ssl_cert_reqs": CERT_REQUIRED}` whenever
+   the URL is `rediss://`.
+   - *Rejected: editing the URL on Render* to append
+     `?ssl_cert_reqs=CERT_REQUIRED`. It works, but it is invisible in the
+     repo and lost the next time the URL is copied from the provider.
+   - *Rejected: `CERT_NONE`.* It is the common copy-paste answer and turns
+     off the check that makes TLS worth having.
+2. **A failed hand-off fails cleanly** (`_dispatch`). The job is marked
+   `failed`, the source returns to the status it had, and the student gets
+   a 503: "Reading and card-making aren't available right now. Your pages
+   are saved; try again in a few minutes." This applies to extract,
+   generate and solve.
+3. **A lost job can be retried** (`_job_in_flight`). A job still `queued`
+   15 minutes after creation never reached a worker, so it is marked
+   `failed` and a retry starts a new one. A `running` job is never written
+   off, because a worker has it. The source stuck in production by this
+   test heals on its next retry.
+
+**Tested.**
+- One test builds Celery in a fresh process with a `rediss://` URL and
+  touches the backend. That is the exact line that raised in production.
+- Integration tests run `_job_in_flight` on real Postgres 14 under RLS.
+- Each fix was broken on purpose and watched fail. The list is in
+  `docs/BUILD_LOG.md`.
