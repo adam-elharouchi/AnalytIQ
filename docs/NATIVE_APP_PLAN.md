@@ -1,6 +1,6 @@
 # AnalytIQ — the plan to become a native app
 
-**Status:** N1 done (2026-11-25); N2 next · **Written:** 2026-11-25 · **Owner:** Adam
+**Status:** N1 done (2026-11-25); N2 next — design agreed (D-056), bundle ID and repo decided (D-057) · **Written:** 2026-11-25 · **Owner:** Adam
 
 The decision, in Adam's words: AnalytIQ becomes a native iOS and Android
 app. The professor platform goes away — "professors would no longer be a
@@ -71,8 +71,11 @@ before.
       on a device.
 - [ ] **Google Play Developer** — $25, one time.
 - [ ] **Expo account** for EAS Build.
-- [ ] Decide the app's name and bundle identifier. Changing a bundle ID
-      after release means a new app listing.
+- [x] Decide the app's name and bundle identifier. Changing a bundle ID
+      after release means a new app listing. **Decided 2026-11-27
+      (D-057):** `com.myanalytiq.app` on both iOS and Android.
+- [x] Where the app's code lives. **Decided 2026-11-27 (D-057):** a
+      separate private repository, `adam-elharouchi/AnalytIQ-App`.
 
 ## 5. Building the app
 

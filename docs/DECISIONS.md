@@ -1568,3 +1568,44 @@ later decision.
 
 **Still open.** The app icon. The candidate is the "IQ" monogram, white on
 brand blue, matching `static/favicon.svg`.
+
+---
+
+## D-057 — Bundle ID `com.myanalytiq.app`, in a repository of its own
+**Date:** 2026-11-27 · **Phase:** N0 · **Decided by:** Adam
+
+**Decided.**
+- **Bundle ID.** The app's identifier is `com.myanalytiq.app`, used as
+  the iOS bundle ID and as the Android package name.
+- **Repository.** The Expo app lives in its own private repository,
+  `adam-elharouchi/AnalytIQ-App`, not in this one.
+
+**Why this ID.** It is reverse-DNS on the `.com`, which Adam keeps. The
+`.org` lapses in December 2026 (`CLAUDE.md`). The ID has no hyphens,
+which Android rejects, and no marketing name that might change. It
+cannot change after release: a new ID is a new store listing, and the
+app loses its installs and reviews. It is already the example in
+`.env.example`.
+
+**Why a separate repository.**
+- **Separate toolchains and CI.** The app has its own (Node, Expo, EAS
+  builds). This one is Python, and its CI gates (flake8, black, mypy)
+  would have to learn to skip a JavaScript tree.
+- **The web code is going.** `docs/NATIVE_APP_PLAN.md` §6 removes it
+  after the app ships. A repository shared with the app would be
+  mid-surgery the whole time.
+- **Contract test.** The two repositories meet only at `/api/v1`, and
+  `tests/integration/test_native_client_contract.py` guards that seam
+  from this side.
+
+**What it costs.** An API change and the client change that uses it land
+as two pull requests rather than one. The 426 `update_required` gate
+(D-051) and the `/api/v1` pin exist for this.
+
+**Render settings this unlocks.**
+- `IOS_BUNDLE_ID=com.myanalytiq.app`
+- `ANDROID_PACKAGE_NAME=com.myanalytiq.app`
+
+The `/.well-known` files still 404 until `APPLE_TEAM_ID` and the
+Android signing fingerprint exist as well. Those need the Apple
+Developer and Play accounts.
