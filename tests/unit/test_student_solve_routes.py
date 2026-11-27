@@ -99,7 +99,7 @@ class TestStartSolve:
         assert resp.status_code == 404
 
     def test_a_double_tap_joins_the_job_in_flight(self, client, student_cursor, cursor):
-        cursor.fetchone.side_effect = [("problem", "solving"), ("job-running",)]
+        cursor.fetchone.side_effect = [("problem", "solving"), ("job-running", "running", False)]
         resp = client.post("/api/v1/student/sources/src-1/solve", headers=AUTH)
         assert resp.status_code == 202
         assert resp.get_json()["job_id"] == "job-running"

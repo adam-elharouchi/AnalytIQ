@@ -60,7 +60,7 @@ class TestStartExtraction:
         self, client, student_cursor, cursor, task
     ):
         """Idempotent: a double tap must not pay for the same pages twice."""
-        cursor.fetchone.side_effect = [("extracting", 3), ("job-running",)]
+        cursor.fetchone.side_effect = [("extracting", 3), ("job-running", "running", False)]
         resp = client.post("/api/v1/student/sources/s-1/extract", headers=AUTH)
         assert resp.status_code == 202
         assert resp.get_json()["job_id"] == "job-running"
