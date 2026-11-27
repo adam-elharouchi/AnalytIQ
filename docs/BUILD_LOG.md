@@ -1477,3 +1477,74 @@ clean. mypy is unchanged at 39.
 Background Worker, this repo, `main`, with the start command from
 `render.yaml` and the same environment as the web service. Until it
 exists, jobs are queued correctly but nothing runs them.
+
+## 2026-11-27 — N3 part 3 (server): "Ask about this card" (D-058)
+
+| File | What it is |
+|---|---|
+| `blueprints/student.py` | `POST /cards/<id>/ask`; `source_title` and `source_page_id` on `/review/queue` |
+| `services/student/ask.py` | input cleaning; the citation built from the page text, never taken from the model |
+| `services/student/provider.py`, `prompts/ask_card.v1.md` | the call and its versioned prompt |
+| `services/student/usage.py`, `config.py` | `questions_asked` counter and a daily cap of 30, failing closed |
+| `migrations/025_student_questions.sql`, `docs/DATABASE_SCHEMA.md` | the counter column; the schema doc regenerated from a fresh database (one line changed) |
+
+**Broken on purpose, each watched fail:**
+
+| Broken | Failed |
+|---|---|
+| model's quote trusted | "not on the page is dropped", "too short" |
+| model's spelling shown | "uses the page's spelling" |
+| no daily limit | the 429 test and the count test |
+| a failed answer counted | "model failure is 503 and costs nothing" |
+| counter not incremented | unit count test and the real-database test |
+| limit off by one | unit 429 and the real-database limit test |
+| queue fields missing | "says which source and page" |
+
+**Tests: 1810 passed, 13 skipped** on Python 3.11 against Postgres 14
+(Docker), with 18 new: 13 unit, 2 integration on real Postgres under
+RLS, 1 queue test, and 2 existing tests updated. flake8 and black are
+clean. mypy is unchanged at 39.
+
+Not yet tried against production. It needs cards, cards need scanning,
+and scanning needs #74 and the Render worker.
+
+## 2026-11-27 — N3 in the app: home, review, scan, ask
+
+In adam-elharouchi/AnalytIQ-App, three stacked branches: `claude/n3-review`,
+then `claude/n3-scan`, then `claude/n3-ask`.
+
+- **Home and Review.**
+  - The `due_today` window and recent scans.
+  - The card window titled with its source and page, with ratings
+    showing each next interval. "Again" comes back in the same session.
+  - The due queue is kept in SQLite. Ratings made offline replay oldest
+    first, and a definitely-refused rating no longer blocks the rest
+    (D-059).
+- **Scan.**
+  - Camera or photo library, up to 50 pages. Photos are resized once to
+    a 2000px long edge.
+  - Upload goes straight to storage and each page is registered with the
+    SHA-256 of the exact bytes sent.
+  - A check screen shows each page beside its text and saves unsaved
+    corrections before Make cards. It ends on "N cards ready".
+- **Ask.** The chat under the ratings, with the server-verified citation
+  or a "not from your page" label (D-058).
+
+**Found in the Simulator and fixed:**
+- **Photo access.** The app asked for full photo-library access, which
+  the system picker never needs. A "Don't Allow" blocked adding photos
+  entirely.
+- **Daily-limit messages.** Every 429 showed "Too many tries", hiding the
+  daily-limit messages (questions, scan pages) the server writes for
+  students.
+
+**Found in production:** background jobs were failing (D-060, PR #74),
+and the Render worker service does not exist.
+
+**Tests: 88 pass.** Every protection was broken on purpose. Two gaps came
+out of that, the client retrying Ask and the client retrying reviews, and
+both now have tests.
+
+**Not yet seen on a device:** the review screen with real cards, and the
+Ask chat. Both need a scan to finish, which needs #74 deployed and the
+worker running.

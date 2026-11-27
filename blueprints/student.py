@@ -1028,10 +1028,12 @@ def review_queue():
         cur.execute(
             f"""SELECT c.id, c.type, c.front, c.back, c.source_quote, c.course_id,
                        p.page_no, s.due_at, s.stability, s.difficulty, s.reps,
-                       s.lapses, s.state, s.step, s.last_reviewed_at
+                       s.lapses, s.state, s.step, s.last_reviewed_at,
+                       src.title, c.source_page_id
                   FROM student_cards c
              LEFT JOIN student_card_state s ON s.card_id = c.id
              LEFT JOIN student_source_pages p ON p.id = c.source_page_id
+             LEFT JOIN student_sources src ON src.id = c.source_id
                  WHERE c.status = 'active'
                    AND (s.due_at IS NULL OR s.due_at <= CURRENT_TIMESTAMP)
                    {course_filter}
@@ -1061,6 +1063,10 @@ def review_queue():
                 "source_quote": r[4],
                 "course_id": r[5],
                 "page_no": r[6],
+                # Additive (N3): the app titles each card window with its
+                # source and links to the page photo. Older clients ignore them.
+                "source_title": r[15],
+                "source_page_id": r[16],
                 "reps": state.reps,
                 "state": state.state,
                 # Shown on the buttons so the student can see what they are choosing.
@@ -1159,6 +1165,64 @@ def review_card(card_id):
         ),
         200,
     )
+
+
+@bp.route(f"{API}/cards/<card_id>/ask", methods=["POST"])
+@csrf_exempt
+@require_auth
+@rate_limit("10 per minute")
+@rate_limit("120 per hour")
+def ask_about_card(card_id):
+    """Answer a question about one card, from the card's own page (D-058).
+
+    Synchronous: one short AI call while the student waits, like marking.
+    The citation in the answer is built from the page text, never taken from
+    the model (services/student/ask.py). Conversations are not stored; the
+    app sends the last few turns for context.
+    """
+    from services.student import ask
+
+    data = request.get_json(silent=True) or {}
+    try:
+        question = ask.clean_question(data.get("question"))
+    except ask.AskInputError as exc:
+        return _bad(str(exc))
+    history = ask.clean_history(data.get("history"))
+
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            """SELECT c.front, c.back, p.extracted_text, p.page_no
+                 FROM student_cards c
+            LEFT JOIN student_source_pages p ON p.id = c.source_page_id
+                WHERE c.id = %s AND c.status <> 'deleted'""",
+            (card_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return _bad("Card not found", 404)
+        try:
+            remaining = usage.check_question_allowance(cur, g.user_id)
+        except usage.UsageLimitExceeded as exc:
+            return jsonify({"error": str(exc), "scope": exc.scope, "limit": exc.limit}), 429
+
+    from services.student.provider import ProviderError
+
+    try:
+        result, meta = ask.answer(
+            {"front": row[0], "back": row[1]}, row[2], row[3], question, history
+        )
+    except ProviderError:
+        logger.warning("Ask failed for card %s", card_id, exc_info=True)
+        return _bad("We couldn't answer that just now. Try again in a moment.", 503)
+
+    from workers.student_tasks import _log_ai_call
+
+    with student_cursor() as cur:
+        usage.record_question(cur, g.user_id)
+        _log_ai_call(cur, g.user_id, None, meta)
+
+    result["questions_left_today"] = max(0, remaining - 1)
+    return jsonify(result), 200
 
 
 @bp.route(f"{API}/practice", methods=["GET"])
