@@ -1335,3 +1335,82 @@ or updated.
 
 
 **Tests: 1793 passed, 12 skipped, 0 failed.** flake8, black, bandit clean; mypy unchanged at 39.
+
+## 2026-11-27 — N2: the app shell and sign-in
+
+The first native code. It is in a new private repository,
+**`adam-elharouchi/AnalytIQ-App`**, on branch `claude/n2-shell-auth`
+(D-057). Nothing in this repository's code changed. Built with Expo SDK
+58, Expo Router and TypeScript, from the design agreed as D-056.
+
+| In the app repo | What it is |
+|---|---|
+| `src/theme/tokens.ts` | APP_DESIGN.md §5 as code; the only file with raw colours or sizes |
+| `src/components/Window.tsx`, `FloatingWindows.tsx` | the signature window; the drifting windows behind sign-in, still under Reduce Motion |
+| `src/api/client.ts` | every request sends `X-AnalytIQ-App-Version` and the platform, uses a bearer token, refreshes once on 401, and turns a 426 into the update screen |
+| `src/auth/tokenStore.ts` | tokens in the Keychain / Keystore, `WHEN_UNLOCKED_THIS_DEVICE_ONLY` |
+| `src/auth/session.tsx`, `src/app/_layout.tsx` | the session restored at launch; signed-in and signed-out screens split by `Stack.Protected` |
+| `src/app/(auth)/*`, `signin-link.tsx`, `reset-password.tsx` | sign in by link or password, sign up, forgot and reset password |
+| `src/app/+native-intent.tsx` | routes this API's `/reset-password.html` email links to the app's screen |
+| `app.json` | `com.myanalytiq.app`; `associatedDomains` and Android `intentFilters` for `/signin-link` and `/reset-password` |
+
+Home, Scan, Solve and Decks are labelled placeholders until N3 and N4.
+The icon is an "IQ" monogram drawn from shapes, so no font licence is
+involved. It is a placeholder until Adam picks the final icon.
+
+**Tests: 26 pass.** Each protection was broken on purpose, its test
+watched fail, then restored:
+
+| Broken on purpose | Test that failed |
+|---|---|
+| concurrent 401s each spend the refresh token | "renewed only once when several requests fail together" |
+| a 5xx from `/refresh` signs the student out | "keeps the session when the refresh fails for a reason that is not the student" |
+| version header dropped | "carries the app version, the platform and the bearer token" |
+| 426 ignored | "reports 426 to the app with the store link" |
+| a pending-approval account keeps its tokens | "an account awaiting approval is not signed in" |
+| Keychain protection weakened to `WHEN_UNLOCKED` | "writes every secret with this-device-only… protection" |
+| versions compared as strings | "1.9.0 below 1.10.0" |
+| reset email path not rewritten | "routes the API's reset email to the app's screen" |
+
+**Gates.** `tsc`, `expo lint` and Jest are clean, and the app repo's CI
+runs all three plus `expo-doctor`. Locally, `expo-doctor` passed 19 of 20
+checks. The twentieth needs Expo's API, which this machine could not
+reach.
+
+**Run in the iPhone Simulator** (iPhone 18 Pro, iOS 27.2) as a Release
+build against production:
+
+- **Sign-in screen.** Matches the mockup: the wordmark centred, the form
+  in the `sign_in` window, the windows drifting behind.
+- **Validation.** An empty submit shows "Enter the email address you
+  signed up with."
+- **Sign-up.** Opens and returns.
+- **Reset link.** `analytiq://reset-password.html?token=…&email=…` was
+  rewritten and opened the reset screen with the email shown.
+- **Sign-in link.** `analytiq://signin-link?token=<made up>` reached
+  production, which answered "That sign-in link is not valid.", shown in
+  the window.
+- **Fixed from the Simulator.** The reset screen had no way back to
+  sign-in.
+
+**Not verified on the device:** the signed-in tabs, settings and sign-out.
+That needs a real account, and Claude does not sign in with real
+credentials. The session tests cover the logic, and Adam can check it by
+signing in.
+
+**Found: production does not offer email-link sign-in.**
+`/api/auth/signin-methods` answers `{"magic_link": false}`, so the app
+(and the PWA) shows only the password form. That means either
+`FEATURE_EMAIL_NOTIFICATIONS` is off on Render or `RESEND_API_KEY` is
+missing. It interacts with the `.org` sender problem in `CLAUDE.md`:
+turning it on needs a sender on a domain Adam keeps.
+
+**What it took to build on this Mac.** CocoaPods was not installed and
+there is no Homebrew. The system Ruby is 2.6, too old for current
+CocoaPods. It now runs from user gems: CocoaPods 1.15.2 with ffi 1.16.3,
+activesupport 6.1.7.10 and concurrent-ruby 1.3.4 pinned, plus
+`LANG=en_US.UTF-8` and `~/.gem/ruby/2.6.0/bin` on `PATH`.
+`expo run:ios` then mistook the Simulator for a real iPhone and asked for
+signing certificates. Building the generated `ios/AnalytIQ.xcworkspace`
+directly worked. EAS cloud builds avoid all of this once Adam has an
+Expo account.

@@ -1,6 +1,6 @@
 # AnalytIQ — the plan to become a native app
 
-**Status:** N1 done (2026-11-25); N2 next — design agreed (D-056), bundle ID and repo decided (D-057) · **Written:** 2026-11-25 · **Owner:** Adam
+**Status:** N1 done (2026-11-25); N2 built (2026-11-27), awaiting merge; N3 next · **Written:** 2026-11-25 · **Owner:** Adam
 
 The decision, in Adam's words: AnalytIQ becomes a native iOS and Android
 app. The professor platform goes away — "professors would no longer be a
@@ -107,6 +107,13 @@ before.
   it is usually found late.
 
 ### N2 — shell and auth
+
+> **Built 2026-11-27 in `adam-elharouchi/AnalytIQ-App`, branch
+> `claude/n2-shell-auth` — see `docs/BUILD_LOG.md`.** Expo SDK 58, the
+> D-056 design system, sign-in by link or password, tokens in the
+> Keychain, the 426 update gate. Email links switch on once Render has
+> `APPLE_TEAM_ID` and the Android fingerprint. **Before submission:**
+> account deletion in the app's settings (N4).
 
 - Expo project, navigation, tab bar.
 - JWTs into **expo-secure-store** (Keychain / Keystore), *not*
