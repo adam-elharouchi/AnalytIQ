@@ -1530,3 +1530,41 @@ that a runaway loop is still stopped, exactly at the configured number.
 filled from that file, those variables override this default and
 production keeps 50. They should be deleted from Render, or set to the
 new values.
+
+---
+
+## D-056 — The native app's look: the website's floating windows, given a job
+**Date:** 2026-11-27 · **Phase:** N2 (design) · **Decided by:** Adam
+
+**Decided.** The native app is built from the design system in
+`docs/APP_DESIGN.md`, with `docs/design/app_mockup.html` as the reference.
+Its signature is the frosted "IDE window" from the website hero
+(`static/js/hero-bg-animation.js`): three traffic-light dots, a mono title,
+glass over navy. In the app the window frames the student's own material.
+A flashcard's title bar names its source page (`lecture_04.pdf · p.12`), a
+solve result is `solve.py` with a verified mark, and home's due count is
+`due_today`. Everything else is plain surfaces.
+
+**The sign-in screen is the form inside a `sign_in` window** (mockup
+version 1b), with the AnalytIQ wordmark centred above it and dimmed windows
+drifting behind. Adam picked it over 1a, which had a plain form under the
+windows. The form window itself does not move: a drifting text field is
+hard to tap.
+
+**Alternatives.**
+- **The student PWA's flat look.** Rejected: it has the colours but none of
+  the personality.
+- **The website's windows as pure decoration, full of pandas code.**
+  Rejected: that is the professor product's story, not a student's.
+
+**One fix carried in.** Brand blue `#2569f4` as *text* is 3.3–3.7:1 on the
+dark surfaces, below WCAG AA for small text. The app uses `#5b8cff` for
+blue text and icons (5.0–5.6:1) and keeps `#2569f4` for fills. The website
+has the same problem. It is not fixed there, because the web app is being
+retired (`docs/NATIVE_APP_PLAN.md` §6).
+
+**Dark only at launch.** The windows only read on navy. A light theme is a
+later decision.
+
+**Still open.** The app icon. The candidate is the "IQ" monogram, white on
+brand blue, matching `static/favicon.svg`.
