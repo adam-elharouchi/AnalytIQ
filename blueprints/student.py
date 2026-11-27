@@ -825,6 +825,21 @@ def get_deck(source_id):
         if src is None:
             return _bad("Source not found", 404)
 
+        # The job first, then the items (D-062). Each statement here sees what
+        # was committed when it started (READ COMMITTED), and the worker
+        # commits the cards and status='done' together. Read in the other
+        # order, a poll landing mid-commit saw zero cards and then 'done', and
+        # the app told the student no cards had been made. Seeing 'done'
+        # first guarantees the cards stored with it are visible below.
+        cur.execute(
+            """SELECT items_generated, items_rejected, rejected_samples, status, error
+                 FROM student_jobs
+                WHERE source_id = %s AND type = 'generate'
+             ORDER BY created_at DESC LIMIT 1""",
+            (source_id,),
+        )
+        job = cur.fetchone()
+
         cur.execute(
             """SELECT c.id, c.type, c.front, c.back, c.source_quote, c.status,
                       c.user_edited, p.page_no
@@ -846,15 +861,6 @@ def get_deck(source_id):
             (source_id,),
         )
         exercises = cur.fetchall()
-
-        cur.execute(
-            """SELECT items_generated, items_rejected, rejected_samples, status, error
-                 FROM student_jobs
-                WHERE source_id = %s AND type = 'generate'
-             ORDER BY created_at DESC LIMIT 1""",
-            (source_id,),
-        )
-        job = cur.fetchone()
 
     return (
         jsonify(
