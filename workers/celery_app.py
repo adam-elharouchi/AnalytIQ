@@ -3,12 +3,33 @@ Celery Application Configuration for AnalytIQ
 Handles async task processing for PDF operations and email sending
 """
 
+import ssl
+
 from celery import Celery
 from celery.schedules import crontab
 import config
 
 # Redis URL for broker and result backend
 REDIS_URL = config.REDIS_URL
+
+
+def redis_tls_options(url):
+    """TLS settings for a ``rediss://`` URL, or None for plain ``redis://``.
+
+    Celery refuses a ``rediss://`` URL that does not say how to check the
+    server's certificate. Production's Redis is TLS, so before this every
+    ``.delay()`` raised ValueError ("A rediss:// URL must have parameter
+    ssl_cert_reqs"). The scan route had already written its job row and
+    returned a 500, which left the source stuck on "extracting" (seen in the
+    Render logs on 2026-11-27; D-060).
+
+    CERT_REQUIRED, not CERT_NONE: the certificate is verified, as it should
+    be for a connection that carries the job queue.
+    """
+    if (url or "").startswith("rediss://"):
+        return {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+    return None
+
 
 # Initialize Celery
 celery_app = Celery(
@@ -17,6 +38,11 @@ celery_app = Celery(
     backend=REDIS_URL,
     include=["workers.tasks", "workers.student_tasks"],  # task modules
 )
+
+_tls = redis_tls_options(REDIS_URL)
+if _tls:
+    celery_app.conf.broker_use_ssl = _tls
+    celery_app.conf.redis_backend_use_ssl = _tls
 
 # Celery Configuration
 celery_app.conf.update(
