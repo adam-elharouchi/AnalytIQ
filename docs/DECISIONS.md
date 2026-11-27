@@ -1729,3 +1729,34 @@ The Render log shows the cause:
 - Integration tests run `_job_in_flight` on real Postgres 14 under RLS.
 - Each fix was broken on purpose and watched fail. The list is in
   `docs/BUILD_LOG.md`.
+
+---
+
+## D-061 — kombu is pinned alongside celery and redis
+**Date:** 2026-11-27 · **Phase:** N3 (the first Render worker) · **Decided by:** Adam (asked for the worker)
+
+**What happened.** The new `analytiq-worker` service built, went live, and
+crashed on its first connection:
+
+> `kombu.exceptions.VersionMismatch: Redis transport requires redis-py versions 6.1.0 or later. You have 5.0.1`
+
+`celery==5.3.4` and `redis==5.0.1` were pinned. kombu, celery's
+transport, was not, and celery 5.3.4 accepts any kombu below 6. So a
+fresh install took the newest, kombu 5.7, which refuses redis-py 5. The
+web service would have failed the same way on `.delay()`. No test opened a
+Redis connection, so nothing noticed.
+
+**Decided.** `kombu==5.3.4`, the release that goes with celery 5.3.4.
+- Tested against a real Redis 7 with redis-py 5.0.1: kombu 5.3.4, 5.4.2,
+  5.5.4 and 5.6.0 all connect, and 5.7 refuses.
+- A real `celery worker` on 5.3.4 connected, reported ready and answered
+  `inspect ping`.
+
+*Rejected: upgrading redis-py to 6.x.* The web app uses it for caching and
+rate limiting too. That upgrade should be done deliberately, with celery
+and kombu moving together, not as a side effect of a crash.
+
+**Tested.** `tests/unit/test_queue_dependencies.py` runs the exact check
+kombu runs on connect, with no server, and checks that all three are
+pinned. With kombu 5.7 installed it fails with the production error.
+Without the pin it fails too.

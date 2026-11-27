@@ -1548,3 +1548,21 @@ both now have tests.
 **Not yet seen on a device:** the review screen with real cards, and the
 Ask chat. Both need a scan to finish, which needs #74 deployed and the
 worker running.
+
+## 2026-11-27 — The worker, and the pin it needed (D-061)
+
+Merged #74 (job queue), #75 (Ask) and AnalytIQ-App#2 (N3). Production ran
+migration 025 at 22:52 UTC.
+
+**Created `analytiq-worker` on Render** for Adam: a background worker on
+`main`, Production environment, $7/month (0.5 CPU, 512 MB). It runs the
+start command from `render.yaml`. Adam pasted the web service's
+environment himself; Claude does not enter secrets.
+
+**It crashed on start:** kombu 5.7 against redis-py 5.0.1 (D-061). Fixed
+by pinning `kombu==5.3.4`. A real worker then connected to Redis,
+reported ready and answered a ping, in Docker.
+
+**Tests: 1824 passed, 13 skipped** (Python 3.11 + Postgres 14). The new
+dependency test fails with kombu 5.7 installed and fails with the pin
+removed. flake8 and black are clean.
