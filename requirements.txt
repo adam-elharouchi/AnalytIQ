@@ -17,6 +17,10 @@ flask-swagger-ui==4.11.1
 apispec==6.3.1
 marshmallow>=3.26.2,<4.0.0    # PYSEC-2026-1605 (Schema.load(many=True) DoS); 3.26.2 is the 3.9-safe fix
 celery==5.3.4
+# Pinned with celery: celery 5.3.4 accepts any kombu <6, and kombu 5.7 refuses
+# redis-py older than 6.1, which crashed the Render worker on its first start
+# (D-061). Move kombu, celery and redis together.
+kombu==5.3.4
 flower==2.0.1
 redis==5.0.1
 supabase>=2.12.0
