@@ -1586,12 +1586,25 @@ Getting there exposed two production problems outside the code:
   replaced it.
 - **The key's project had no prepaid credit** (402). Adam added credit.
 
-**Three bugs, being fixed:**
+**Three bugs, all fixed:**
 1. **A false "No cards yet" right after Make cards.** It was a read-order
    race in the deck route, fixed here (D-062) with a real-Postgres test
-   that reproduces it.
-2. **Home didn't refresh on returning to the tab** (app).
-3. **The keyboard covered the Ask box** (app).
+   that reproduces it. The app also has a safety net (AnalytIQ-App,
+   branch `claude/fix-n3-bugs`): when a job says it made cards that the
+   deck doesn't show yet, the app waits up to three more polls before
+   saying none were made.
+2. **Home looked stale after coming back to it** (app). Switching tabs
+   did reload it; there were two other causes. First, a slow earlier
+   answer could land after a fresh one and put old numbers back, so the
+   newest request now wins. Second, Home never updated while a scan was
+   still being read or made into cards. It now checks every 4 s while
+   that is true and Home is on screen.
+3. **The keyboard covered the Ask box** (app). The review screen now
+   shrinks above the keyboard and scrolls to the box when the keyboard
+   opens and when an answer arrives. Checked in a Release build on the
+   iOS Simulator with the on-screen keyboard. Android is untested.
+
+App tests: 95 pass. Each fix was broken on purpose and its test failed.
 
 **Still to do:** maths shows as raw LaTeX in cards, answers and the check
 screen; and failed jobs show the model's raw error to the student.
