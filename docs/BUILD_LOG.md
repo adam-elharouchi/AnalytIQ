@@ -1617,3 +1617,30 @@ App tests: 95 pass. Each fix was broken on purpose and its test failed.
   unchanged, so quote checks still run on the original.
 
 **Tests: 1825 passed, 13 skipped.** flake8 and black are clean.
+
+## 2026-11-28 — N4 part 1 (app): Decks (D-064)
+
+The Decks tab is real now. It lists every scan, newest first, with what
+each one produced ("3 pages · 12 cards · 1 question", or "nothing made
+yet"), a status, and the date. The list updates every 4 s while a scan is
+still being worked on, but only while the tab is on screen. A tap opens the
+scan's deck, its check screen, or Solve (D-064 §1).
+
+The deck screen shows each card and practice question with the sentence it
+came from and its page. It also shows how many items were dropped because
+they could not be traced to the page, with a list of what they were. On each
+card the student can edit it, set it aside, or delete it after confirming.
+While cards are still being written the screen checks every 2.5 s. If
+writing failed, it shows the reason and a Try again button.
+
+Avoided from the website: a scan still being read opened a deck whose
+"Make cards" button could only fail. The app opens the check screen instead.
+
+Seen on the iOS Simulator against production data. It showed four scans
+left at "Reading…" by the queue outage, so the list now stops re-checking a
+scan that has been in progress for over 30 minutes (D-064 §6). Those four
+still can't be retried from the app: the check screen offers Try again only
+after reading fails, not when it stalls. That is left for later.
+
+No server changes. App tests: 148 pass. Each new rule was broken on purpose
+and its test failed.

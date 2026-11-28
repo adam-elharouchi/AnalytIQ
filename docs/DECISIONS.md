@@ -1840,3 +1840,46 @@ the answer and citation are converted but history is not. Breaking each of
 those failed a test. Seen on the iOS Simulator; the first run showed iOS
 breaking the line between `g′` and `(x)`, fixed with a word joiner after
 primes.
+
+## D-064 — N4 part 1: Decks list and deck screen
+
+**Context.** N4 replaces the app's two "Coming soon" tabs. Part 1 is Decks.
+It is the website's sources and deck screens, built on routes that already
+exist (`GET /sources`, `GET /sources/<id>/deck`, `PUT`/`DELETE /cards/<id>`).
+The server is unchanged.
+
+**Decisions.**
+1. **A tap goes where the scan can move forward.** A scan with items in it,
+   or one whose cards are being made, opens its deck. A scan still being
+   read, or whose reading failed, opens the check screen, which waits for it
+   or tries again. The website opened a deck with a "Make cards" button
+   there, and that button could only return 409. A photographed problem
+   opens Solve.
+2. **Students can edit, set aside and delete cards.** "Set aside" is the
+   API's `suspended`, renamed for students. Delete asks for confirmation
+   first. An edit sends only the side that changed, so the other side keeps
+   its text exactly. Editing shows the stored text, not the maths display
+   (as on the check screen, D-063), so saving never rewrites LaTeX into
+   Unicode.
+3. **The deck does not show question answers.** It shows the question and
+   where it came from. The answer belongs to Practice, after the student has
+   tried (part 2).
+4. **"Start review" is the normal review queue, not just this deck.** The
+   queue route filters by course but not by source, and a new card is due
+   straight away, so a fresh deck's cards are at the front of the normal
+   queue anyway. A review of one deck only needs `source_id` on
+   `/review/queue`. That is left until a student asks for it.
+5. **Deleting a whole scan is left out.** It removes the photos for good.
+   The route exists; the button can come later if it is wanted.
+6. **The list stops checking on a scan stuck for over 30 minutes.** The
+   first Simulator run showed four production scans still "Reading…" from
+   the queue outage (D-060). Polling for those would have run every 4 s for
+   as long as the tab was open. They still show "Reading…". Healing them is
+   a check-screen job: the server already lets a lost job be retried, but
+   the check screen only offers Try again once reading has *failed*, not
+   when it has stalled.
+
+**Tested.** App: the routing rules, the line under each scan, the deck's
+states, and the deck screen against a fake API (edit, set aside, delete
+after confirming, wait while cards are written, maths). Each rule was broken
+on purpose in turn, and its test failed.
