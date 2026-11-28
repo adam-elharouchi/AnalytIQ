@@ -1883,3 +1883,40 @@ The server is unchanged.
 states, and the deck screen against a fake API (edit, set aside, delete
 after confirming, wait while cards are written, maths). Each rule was broken
 on purpose in turn, and its test failed.
+
+## D-065 — N4 part 2: Practice, and answers to mark on Home
+
+**Context.** Practice is the website's practice screen, built on routes that
+already exist: `GET /practice?source_id=`, `POST /exercises/<id>/attempt`,
+`GET /attempts/unmarked`, `POST /attempts/<id>/mark`. The server marks every
+answer. Multiple choice and numbers are decided in code. A short answer earns
+a point only where quoted evidence appears in the student's own words
+(phase 4c). The server is unchanged.
+
+**Decisions.**
+1. **The right answer is shown after answering.** Adam agreed to this when
+   the N4 plan was approved. The website never showed it, though the server
+   sends it once an answer is in. For multiple choice the right option turns
+   green and a wrong pick red. For numbers and short answers it appears under
+   the mark. It is not shown when the student was right, and it can't be
+   shown for an answer saved unmarked, because the server withholds it.
+2. **A saved, unmarked answer is never shown as wrong.** When the daily
+   marking limit is reached, or the model is down, the server saves the
+   answer unmarked and still returns 200. The app says "Saved, not marked
+   yet", adds the server's reason, and says where the answer went: Home,
+   under "Answers to mark". The website showed only the reason, in a small
+   grey note.
+3. **Answers to mark live on Home**, one "Mark it now" button each, one at
+   a time. Each is a paid AI call against the daily limit, so the client
+   never retries an answer or a marking automatically. A refusal shows the
+   limit's own sentence.
+4. **The score counts partial marks and leaves unmarked answers out.**
+   "1.5 of 2", plus how many are waiting to be marked. The website counted an
+   unmarked answer as zero in the total.
+5. **The deck screen gains "Practise N questions"**, only when the deck has
+   questions.
+
+**Tested.** App: the marking words, where an unmarked answer goes, when the
+right answer is shown, the totals, and the practice screen against a fake
+API. That includes a send that fails, which keeps the student's answer on
+screen. Each rule was broken on purpose in turn, and its test failed.

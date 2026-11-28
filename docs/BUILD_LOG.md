@@ -1644,3 +1644,23 @@ after reading fails, not when it stalls. That is left for later.
 
 No server changes. App tests: 148 pass. Each new rule was broken on purpose
 and its test failed.
+
+## 2026-11-28 — N4 part 2 (app): Practice (D-065)
+
+A deck with questions now has a "Practise N questions" button. Practice
+goes one question at a time. Multiple choice is a list to tap, numbers are a
+number field, and short answers are free text. The server marks each answer.
+The screen shows the verdict in words ("Correct", "Not quite", "2 of 3
+points"). For each point it shows the student's own words that earned it, or
+says plainly that a claimed point couldn't be found in what they wrote. Then
+it shows the right answer if they weren't right, the explanation, and the
+sentence from the page. The end screen totals partial marks.
+
+An answer saved unmarked (daily marking limit, or the model down) is never
+shown as wrong. The screen says where it went: Home now has an "Answers to
+mark" list with a "Mark it now" button on each one.
+
+No server changes. App tests: 170 pass. Seven rules were broken on purpose,
+and each one failed its test. On the Simulator, the questions were opened
+but no answer was sent, so production has no test attempts. Marking was
+checked against a fake server only.
