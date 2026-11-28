@@ -79,10 +79,16 @@ class TestDeleteAccountPasswordConfirm:
         assert resp.status_code == 200
         assert resp.get_json()["success"] is True
 
-    def test_password_account_wrong_password_401(self, client, mock_db):
+    def test_password_account_wrong_password_403(self, client, mock_db):
+        """403, not 401: was 401 until N1 (D-049).
+
+        Every client reads 401 as "session expired". authFetch refreshes,
+        retries, gets 401 again, and signs the student out, so a mistyped
+        password ended the session it was meant to confirm.
+        """
         mock_db.cursor().fetchone.return_value = (_PW_HASH,)
         resp = client.delete("/api/users/delete", headers=AUTH, json={"password": "nope"})
-        assert resp.status_code == 401
+        assert resp.status_code == 403
 
     def test_password_account_missing_password_400(self, client, mock_db):
         mock_db.cursor().fetchone.return_value = (_PW_HASH,)
@@ -94,3 +100,33 @@ class TestDeleteAccountPasswordConfirm:
         client.delete("/api/users/delete", headers=AUTH, json={"password": "nope"})
         executed = " ".join(str(c) for c in mock_db.cursor().execute.call_args_list)
         assert "DELETE FROM users" not in executed
+
+
+class TestDeleteAccountRemovesFiles:
+    """Spec §12 and Apple both require the files to go too (D-050)."""
+
+    def test_the_students_files_are_deleted(self, client, mock_db):
+        from unittest.mock import patch
+
+        with patch("core.storage.delete_student_files", return_value=2) as files:
+            resp = client.delete("/api/users/delete", headers=AUTH)
+        assert resp.status_code == 200
+        files.assert_called_once_with("u1")
+
+    def test_a_storage_failure_deletes_nothing(self, client, mock_db):
+        from unittest.mock import patch
+
+        with patch("core.storage.delete_student_files", return_value=-1):
+            resp = client.delete("/api/users/delete", headers=AUTH)
+        assert resp.status_code == 503
+        executed = " ".join(str(c) for c in mock_db.cursor().execute.call_args_list)
+        assert "DELETE FROM users" not in executed
+
+    def test_unconfigured_storage_holds_nothing_to_delete(self, client, mock_db):
+        from unittest.mock import patch
+
+        with patch(
+            "core.storage.delete_student_files", side_effect=ValueError("not initialised")
+        ):
+            resp = client.delete("/api/users/delete", headers=AUTH)
+        assert resp.status_code == 200

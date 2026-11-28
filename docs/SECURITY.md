@@ -51,15 +51,20 @@ Flask-Limiter (Redis storage in production, in-memory in development).
 
 | Endpoint                          | Limit                          |
 |-----------------------------------|--------------------------------|
-| `POST /api/users/signup`          | 5 per hour                     |
-| `POST /api/users/signin`          | 10 per minute                  |
-| `POST /api/users/forgot-password` | 3 per hour                     |
+| `POST /api/users/signup`          | 5/hr per IP+email, 50/hr per IP |
+| `POST /api/users/signin`          | 10/min per IP+email, 100/min per IP |
+| `POST /api/users/forgot-password` | 3/hr per IP+email, 30/hr per IP |
 | `POST /api/users/reset-password`  | 5 per hour                     |
 | `POST /api/ai/chat`               | 20/min + 100/hr (per-user key) |
-| All other endpoints (production)  | 200/day + 50/hr (default)      |
+| `POST /api/auth/magic-link`       | 5/hr per IP+email, 50/hr per IP |
+| All other endpoints (production)  | 10 000/day + 1 000/hr (default) |
 | All other endpoints (development) | 50 000/day + 2 000/hr          |
 
 Default limits overridden via `RATE_LIMIT_DAY` / `RATE_LIMIT_HOUR` env vars.
+
+A signed-in request is counted against its **account** (from the verified
+token), anything else against its IP (D-052). The production default was
+200/day + 50/hr until N1, which one student's normal use exceeded (D-055).
 
 ## 5. Input Validation
 

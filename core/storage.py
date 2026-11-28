@@ -290,35 +290,57 @@ def delete_student_file(storage_path):
         return False
 
 
+_LIST_PAGE = 100  # Supabase's own default page size for bucket.list
+
+
+def _list_all(bucket, prefix):
+    """Every entry directly under *prefix*, across as many pages as it takes.
+
+    ``bucket.list`` returns at most one page (100 by default) and says nothing
+    about the rest, so a single call silently truncates: a student with 101
+    scans would keep their 101st forever.
+    """
+    entries, offset = [], 0
+    while True:
+        page = bucket.list(prefix, {"limit": _LIST_PAGE, "offset": offset}) or []
+        entries.extend(page)
+        if len(page) < _LIST_PAGE:
+            return entries
+        offset += _LIST_PAGE
+
+
 def delete_student_files(user_id):
     """Delete every stored file belonging to one student.
 
     Walks students/<user_id>/ and removes everything under it. Returns the
-    number of files deleted, or -1 if the listing failed — callers log that
-    rather than reporting a clean delete that did not happen, because spec §12
-    requires account deletion to remove files as well as rows.
+    number of files deleted, or -1 if listing or removal failed — callers
+    refuse the account delete rather than reporting a clean delete that did
+    not happen, because spec §12 requires account deletion to remove files as
+    well as rows (D-050).
+
+    Every path is collected before anything is removed. Removing while paging
+    would shift the offsets under the listing and skip files.
     """
     if not supabase:
         raise ValueError("Supabase client not initialized")
     prefix = f"{STUDENT_PREFIX}/{user_id}"
     try:
         bucket = supabase.storage.from_(SUPABASE_BUCKET)
-        removed = 0
+        paths = []
         # One level per source, then the files inside it.
-        for source_entry in bucket.list(prefix) or []:
+        for source_entry in _list_all(bucket, prefix):
             source_name = source_entry.get("name")
             if not source_name:
                 continue
             source_prefix = f"{prefix}/{source_name}"
-            paths = [
+            paths.extend(
                 f"{source_prefix}/{f['name']}"
-                for f in (bucket.list(source_prefix) or [])
+                for f in _list_all(bucket, source_prefix)
                 if f.get("name")
-            ]
-            if paths:
-                bucket.remove(paths)
-                removed += len(paths)
-        return removed
+            )
+        for i in range(0, len(paths), _LIST_PAGE):
+            bucket.remove(paths[i : i + _LIST_PAGE])
+        return len(paths)
     except Exception as e:
         logger.error("Error deleting student files for %s: %s", user_id, e)
         return -1

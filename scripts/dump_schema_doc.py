@@ -296,6 +296,12 @@ NOTES = {
     "user_preferences": (
         "Editor language and AI-provider preferences. Also created empty at signup."
     ),
+    "magic_link_tokens": (
+        "Single-use emailed sign-in links (migration 023, D-040). Stored as a SHA-256 "
+        "`token_hash`, never the token, because a magic link is a bearer credential: a dump "
+        "of plain tokens would be a dump of live sessions. `used_at` is set by the exchange "
+        "under `WHERE used_at IS NULL`, so two simultaneous exchanges cannot both succeed."
+    ),
     "password_resets": (
         "Short-lived reset tokens, keyed by email rather than user_id. Rows are deleted "
         "once used; the TTL is `PW_RESET_EXPIRY_HOURS`."
@@ -494,6 +500,12 @@ NOTES = {
         "against its own separate cap, because marking costs per interaction rather than "
         "per page and the two should not compete for one budget."
     ),
+    "student_devices": (
+        "The phones a student is signed in on, for push notifications (N1, D-054). "
+        "`push_token` is unique across all accounts -- one phone, one destination -- and "
+        "`student_claim_push_token()` moves a token from another account when a phone "
+        "changes hands, which RLS alone could not do. Nothing sends yet; that is N5."
+    ),
     "schema_migrations": (
         "Which migration files have been applied, one row per filename. Created and managed "
         "exclusively by `db_migrate.py`."
@@ -503,7 +515,14 @@ NOTES = {
 SECTIONS = [
     (
         "Identity and accounts",
-        ["users", "user_profiles", "user_settings", "user_preferences", "password_resets"],
+        [
+            "users",
+            "user_profiles",
+            "user_settings",
+            "user_preferences",
+            "password_resets",
+            "magic_link_tokens",
+        ],
     ),
     ("Multi-tenancy and SSO", ["tenants", "tenant_sso_providers"]),
     ("LTI 1.3", ["lti_configurations", "lti_sessions"]),
@@ -545,6 +564,7 @@ SECTIONS = [
             "student_solutions",
             "student_attempts",
             "student_usage_daily",
+            "student_devices",
         ],
     ),
     ("Infrastructure", ["schema_migrations"]),

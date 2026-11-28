@@ -34,10 +34,56 @@ def get_client_ip():
 # Rate Limiting
 # ---------------------------------------------------------------------------
 
+
+def rate_limit_key():
+    """Count a signed-in request against its account; anything else, its IP.
+
+    Per-IP counting treats everyone behind one address as one person. On
+    campus Wi-Fi or a phone network that is a whole class: before N1 the
+    fifth student to sign up in a room was refused for an hour (D-052).
+
+    The token's signature is verified, so a key cannot be forged to spend
+    someone else's allowance or to escape your own. Revocation is not checked
+    here — that costs a database read and is require_auth's job — so a revoked
+    but unexpired token is still counted as its account, which only ever
+    limits that account. Anything that does not decode is counted per IP,
+    exactly as before.
+    """
+    from flask import request
+
+    header = request.headers.get("Authorization", "")
+    if header.startswith("Bearer "):
+        try:
+            from core.auth import decode_jwt_token
+
+            payload = decode_jwt_token(header.split(" ", 1)[1])
+            if payload.get("type") != "refresh" and payload.get("user_id"):
+                return f"user:{payload['user_id']}"
+        except Exception:  # nosec B110 - an undecodable token is counted per IP
+            pass
+    return f"ip:{get_client_ip()}"
+
+
+def ip_and_email_key():
+    """For sign-in, sign-up and the emailed links: one person, one count.
+
+    There is no account to count yet, and per IP alone is the classroom
+    problem again. IP *and* email means a student retrying their own
+    password is limited, while the student next to them is not. Routes using
+    this also carry a looser per-IP ceiling, so trying many addresses from
+    one machine is still bounded.
+    """
+    from flask import request
+
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email") or "").strip().lower()
+    return f"ip:{get_client_ip()}|email:{email}"
+
+
 try:
     from flask_limiter import Limiter
 
-    limiter = Limiter(key_func=get_client_ip)
+    limiter = Limiter(key_func=rate_limit_key)
 except ImportError:
     limiter = None
 
