@@ -1793,3 +1793,50 @@ race on a real Postgres. A worker connection holds the cards and `done`
 uncommitted, and commits straight after the request's first read past the
 source row. On the old order it fails with exactly the production symptom.
 On the new order it passes.
+
+## D-063 — A failed job tells the student a sentence; maths is shown as readable text
+
+**Context.** The first production run showed two things a student should
+never see. When Gemini refused (out of credit, then a leaked key), the job's
+`error` held the vendor's message verbatim, and the app showed it: "Every
+model failed (tried: gemini-flash-latest, gemini-2.5-flash). Last error: ...
+returned 402: Your prepayment credits are depleted." Separately, cards and
+answers carried the model's LaTeX as raw text: `$f'(x) \cdot g'(x)$`.
+
+**Decision — errors.** Two layers, so neither alone has to be perfect:
+1. The worker writes a sentence for the student (`services/student/
+   job_errors.py`: `SERVICE_DOWN`, `SOMETHING_WRONG`). The technical detail
+   goes to the log with `exc_info`, which is where we read it. A job waiting
+   to retry stores just `Retrying`.
+2. Every route that returns a job's error passes it through `for_student`,
+   which returns nothing unless the job has failed, swaps anything that
+   starts like a vendor message for `SERVICE_DOWN` and anything that looks
+   like a crash for `SOMETHING_WRONG`. That also covers rows written before
+   this change, and any writer that drifts back to `str(exc)`.
+
+Messages written for the student on purpose (the daily limit, a solver's
+"the photo is too blurry") pass through unchanged. They are the explanation.
+
+**Decision — maths.** Converted to Unicode text in the app (`src/lib/
+mathText.ts` in AnalytIQ-App) rather than typeset. `f'(x) \cdot g(x)` reads
+`f′(x) · g(x)`; `x^2` is `x²`; `\frac{a+b}{c}` is `(a+b)/c`. A lone `$` stays
+money.
+
+*Alternative considered:* full typesetting with MathJax rendered to SVG.
+It is right for any formula, but it adds 1-2 MB to the app and slows long
+cards. Two of 26 production cards contain maths, all of it inline. Adam chose
+readable text first. Typesetting can be added later without undoing this.
+
+**What doesn't change.** The stored text. Conversion happens only when it is
+drawn, so the server's check that a quote really comes from the page
+(D-058) still compares the original, and Ask history goes back to the server
+exactly as the model wrote it. The check screen's editable page text is left
+as stored: converting it would change what a correction saves.
+
+**Tested.** Server: `tests/unit/test_job_errors.py` uses the exact
+production 402 row, plus worker and route tests. Each layer was removed in
+turn, and its tests failed. App: 27 converter tests, plus an Ask test that
+the answer and citation are converted but history is not. Breaking each of
+those failed a test. Seen on the iOS Simulator; the first run showed iOS
+breaking the line between `g′` and `(x)`, fixed with a word joiner after
+primes.

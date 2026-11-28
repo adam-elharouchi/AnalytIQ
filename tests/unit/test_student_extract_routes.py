@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import config
+from services.student import job_errors
 
 AUTH = {"X-Test-User-ID": "stu-1", "X-Test-User-Role": "student"}
 
@@ -112,11 +113,36 @@ class TestExtractionStatus:
         cursor.fetchone.side_effect = [
             ("failed",),
             (0, 3),
-            ("job-1", "failed", "Every model failed", None, None, None, None),
+            ("job-1", "failed", "Couldn't read page 2: it is blank.", None, None, None, None),
         ]
         body = client.get("/api/v1/student/sources/s-1/status", headers=AUTH).get_json()
         assert body["source_status"] == "failed"
-        assert body["job"]["error"] == "Every model failed"
+        assert body["job"]["error"] == "Couldn't read page 2: it is blank."
+
+    def test_a_vendor_error_stored_before_d063_never_reaches_the_student(
+        self, client, student_cursor, cursor
+    ):
+        """The exact row production held on 2026-11-27."""
+        raw = (
+            "Every model failed (tried: gemini-flash-latest, gemini-2.5-flash). Last error: "
+            "Gemini gemini-2.5-flash returned 402: Your prepayment credits are depleted."
+        )
+        cursor.fetchone.side_effect = [
+            ("failed",),
+            (0, 3),
+            ("job-1", "failed", raw, None, None, None, None),
+        ]
+        body = client.get("/api/v1/student/sources/s-1/status", headers=AUTH).get_json()
+        assert body["job"]["error"] == job_errors.SERVICE_DOWN
+
+    def test_a_job_still_retrying_shows_no_error(self, client, student_cursor, cursor):
+        cursor.fetchone.side_effect = [
+            ("extracting",),
+            (0, 3),
+            ("job-1", "queued", "Retrying: Gemini returned 503", None, None, None, None),
+        ]
+        body = client.get("/api/v1/student/sources/s-1/status", headers=AUTH).get_json()
+        assert body["job"]["error"] is None
 
     def test_no_job_yet_is_not_an_error(self, client, student_cursor, cursor):
         cursor.fetchone.side_effect = [("uploaded",), (0, 2), None]
