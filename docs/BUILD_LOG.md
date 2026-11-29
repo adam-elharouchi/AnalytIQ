@@ -1688,3 +1688,23 @@ No server changes. App tests: 187 pass. Seven rules were broken on purpose,
 and each one failed its test. On the Simulator, the tab and any existing
 solutions were looked at, but no new solve was started (each is a paid AI
 call), so the upload-and-wait path was checked against a fake server only.
+
+## 2026-11-29 — Scans stuck since the outage can be retried (D-067)
+
+Four production scans stayed at "Reading…" after the queue outage. A
+read-only query showed why: each reading job was still `queued` from
+2026-11-27 and had never reached a worker. The server's retry already
+writes off such a job (D-060). The app just never offered one, because
+nothing said the job was lost.
+
+The reading, deck and solve status routes now say `stalled: true` for a job
+queued more than 15 minutes, the same rule the retry uses. The app shows a
+plain sentence and Try again on the check screen, the deck and the problem
+screen.
+
+Server: 1840 passed, 13 skipped. flake8 and black are clean. App: 192 pass.
+Seven breaks, three server and four app, each failed a test.
+
+Not yet seen on a phone: production only reports `stalled` once this is
+deployed. After that, opening any of the four scans should show Try again.
+Tapping it starts a real reading, which counts toward the daily page limit.

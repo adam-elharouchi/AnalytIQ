@@ -129,11 +129,12 @@ class TestStartSolve:
 
 class TestSolveStatus:
     def test_a_finished_solve_reports_its_solution_id(self, client, student_cursor, cursor):
-        cursor.fetchone.side_effect = [("src-1",), ("done", None), ("sol-1", True, 2, 2)]
+        cursor.fetchone.side_effect = [("src-1",), ("done", None, False), ("sol-1", True, 2, 2)]
         body = client.get("/api/v1/student/sources/src-1/solve/status", headers=AUTH).get_json()
         assert body == {
             "status": "done",
             "error": None,
+            "stalled": False,
             "solution_id": "sol-1",
             "verified": True,
             "steps_verified": 2,
@@ -143,7 +144,7 @@ class TestSolveStatus:
     def test_a_failed_solve_reports_the_reason(self, client, student_cursor, cursor):
         cursor.fetchone.side_effect = [
             ("src-1",),
-            ("failed", "The photo is too blurry to read the numbers"),
+            ("failed", "The photo is too blurry to read the numbers", False),
             None,
         ]
         body = client.get("/api/v1/student/sources/src-1/solve/status", headers=AUTH).get_json()

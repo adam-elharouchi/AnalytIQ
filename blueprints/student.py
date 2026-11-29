@@ -88,6 +88,13 @@ def _job_in_flight(cur, source_id, job_type):
     return job_id
 
 
+#: True for a job that is still "queued" past JOB_LOST_AFTER_MINUTES: it never
+#: reached a worker, and a retry will write it off (_job_in_flight). The status
+#: routes report it so the app can offer Try again instead of waiting forever.
+#: Takes JOB_LOST_AFTER_MINUTES as its one parameter.
+_STALLED_SQL = "(status = 'queued' AND created_at < CURRENT_TIMESTAMP - make_interval(mins => %s))"
+
+
 def _dispatch(task, source_id, job_id, restore_status, *extra):
     """Hand a job to the worker. Returns False if it could not be queued.
 
@@ -671,10 +678,11 @@ def extraction_status(source_id):
         done, total = cur.fetchone()
 
         cur.execute(
-            "SELECT id, status, error, provider, model, tokens_in, tokens_out "
+            "SELECT id, status, error, provider, model, tokens_in, tokens_out, "
+            f"{_STALLED_SQL} "
             "FROM student_jobs WHERE source_id = %s AND type = 'extract' "
-            "ORDER BY created_at DESC LIMIT 1",
-            (source_id,),
+            "ORDER BY created_at DESC LIMIT 1",  # nosec B608 - _STALLED_SQL is a fixed string
+            (JOB_LOST_AFTER_MINUTES, source_id),
         )
         job = cur.fetchone()
 
@@ -693,6 +701,8 @@ def extraction_status(source_id):
                         "model": job[4],
                         "tokens_in": job[5],
                         "tokens_out": job[6],
+                        # Additive: queued so long it never reached a worker.
+                        "stalled": bool(job[7]),
                     }
                     if job
                     else None
@@ -832,11 +842,12 @@ def get_deck(source_id):
         # the app told the student no cards had been made. Seeing 'done'
         # first guarantees the cards stored with it are visible below.
         cur.execute(
-            """SELECT items_generated, items_rejected, rejected_samples, status, error
+            f"""SELECT items_generated, items_rejected, rejected_samples, status, error,
+                       {_STALLED_SQL}
                  FROM student_jobs
                 WHERE source_id = %s AND type = 'generate'
-             ORDER BY created_at DESC LIMIT 1""",
-            (source_id,),
+             ORDER BY created_at DESC LIMIT 1""",  # nosec B608 - _STALLED_SQL is a fixed string
+            (JOB_LOST_AFTER_MINUTES, source_id),
         )
         job = cur.fetchone()
 
@@ -902,6 +913,7 @@ def get_deck(source_id):
                         "rejected_samples": job[2] or [],
                         "status": job[3],
                         "error": job_errors.for_student(job[4], job[3]),
+                        "stalled": bool(job[5]),
                     }
                     if job
                     else None
@@ -1799,9 +1811,10 @@ def solve_status(source_id):
             return _bad("Source not found", 404)
 
         cur.execute(
-            "SELECT status, error FROM student_jobs WHERE source_id = %s AND type = 'solve' "
-            "ORDER BY created_at DESC LIMIT 1",
-            (source_id,),
+            f"SELECT status, error, {_STALLED_SQL} FROM student_jobs "
+            "WHERE source_id = %s AND type = 'solve' "
+            "ORDER BY created_at DESC LIMIT 1",  # nosec B608 - _STALLED_SQL is a fixed string
+            (JOB_LOST_AFTER_MINUTES, source_id),
         )
         job = cur.fetchone()
 
@@ -1816,6 +1829,7 @@ def solve_status(source_id):
         {
             "status": (job[0] if job else "none"),
             "error": (job_errors.for_student(job[1], job[0]) if job else None),
+            "stalled": (bool(job[2]) if job else False),
             "solution_id": (solution[0] if solution else None),
             "verified": (bool(solution[1]) if solution else None),
             "steps_verified": (solution[2] if solution else None),
