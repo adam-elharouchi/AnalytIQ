@@ -1,6 +1,6 @@
 # AnalytIQ — the plan to become a native app
 
-**Status:** N1–N3 done (2026-11-27); N4 in progress: parts 1–2, Decks and Practice, built 2026-11-28 · **Written:** 2026-11-25 · **Owner:** Adam
+**Status:** N1–N3 done (2026-11-27); N4 built 2026-11-28 (Decks, Practice, Solve), awaiting merge; N5 next · **Written:** 2026-11-25 · **Owner:** Adam
 
 The decision, in Adam's words: AnalytIQ becomes a native iOS and Android
 app. The professor platform goes away — "professors would no longer be a

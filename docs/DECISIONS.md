@@ -1920,3 +1920,45 @@ a point only where quoted evidence appears in the student's own words
 right answer is shown, the totals, and the practice screen against a fake
 API. That includes a send that fails, which keeps the student's answer on
 screen. Each rule was broken on purpose in turn, and its test failed.
+
+## D-066 — N4 part 3: Solve
+
+**Context.** Solve is the website's solve screen. The routes already exist:
+`POST /sources` with `mode='problem'`, upload and register one photo, then
+`POST /sources/<id>/solve`, `GET .../solve/status`, `GET /solutions/<id>`
+and `GET /solutions`. The model proposes the steps and SymPy computes every
+result (phase 4b). The server is unchanged.
+
+**Decisions.**
+1. **The answer shown is the engine's.** The large "Computed answer" is
+   `computed_answer`, the result of SymPy's evaluation. The model's
+   `ai_answer` appears only in one sentence when the two disagreed. That
+   sentence says what the AI claimed and that the computed answer is shown
+   instead. A step's result uses SymPy's own LaTeX, converted for display
+   (D-063).
+2. **How much was checked is said first.** The badge reads "Every step
+   checked", "Checked · AI corrected" or "Not fully checked", followed by
+   "N of M steps computed". An unchecked step says why. An unverified
+   solution is a finished solve, not a failure, and the screen treats it
+   that way.
+3. **One screen per problem, `problem/[sourceId]`.** It waits while the
+   problem is solved and then shows the solution. It is also where the
+   Decks list and "Earlier problems" open a problem, so a failed solve, or
+   one that never started, can be tried again from there. The website's
+   scan list linked to an empty Solve screen for every problem.
+4. **Waiting has an end.** The screen checks every 1.5 s for about two
+   minutes. After that it says the solve is taking longer than usual,
+   carries on without the screen, and offers "Check again". A job marked
+   done before its solution is visible keeps waiting, the same race as
+   D-062.
+5. **One photo, from the camera or the library.** It uses the system camera
+   (`expo-image-picker`), not the multi-page scan camera. The Scan upload
+   code is reused with `mode: 'problem'`. That sends a problem source and
+   ends with `/solve` instead of `/extract`, and it refuses a second photo
+   before anything is created.
+
+**Tested.** App: the waiting states, the badge, the maths display, the
+problem upload, and the problem screen against a fake API. The screen tests
+cover the engine's answer over the AI's, retrying a failed solve, and
+unchecked steps. Seven rules were broken on purpose in turn, and each one
+failed its test.

@@ -1664,3 +1664,27 @@ No server changes. App tests: 170 pass. Seven rules were broken on purpose,
 and each one failed its test. On the Simulator, the questions were opened
 but no answer was sent, so production has no test attempts. Marking was
 checked against a fake server only.
+
+## 2026-11-28 — N4 part 3 (app): Solve (D-066)
+
+The Solve tab is real now. The student takes or chooses one photo of a
+problem and taps Solve it. The problem screen waits while it is solved,
+then shows:
+- the problem;
+- how much was checked ("Every step checked", "Checked · AI corrected" or
+  "Not fully checked", with "N of M steps computed");
+- each step with its working and SymPy's result, or why it couldn't be
+  checked;
+- the computed answer.
+
+When the AI's own answer disagreed with the engine, one sentence says what
+the AI claimed. The answer shown is always the computed one. "Earlier
+problems" lists past solutions. Problems in the Decks list open the same
+screen, which can also try a failed solve again.
+
+With this, N4 is complete: no "Coming soon" tab is left.
+
+No server changes. App tests: 187 pass. Seven rules were broken on purpose,
+and each one failed its test. On the Simulator, the tab and any existing
+solutions were looked at, but no new solve was started (each is a paid AI
+call), so the upload-and-wait path was checked against a fake server only.
