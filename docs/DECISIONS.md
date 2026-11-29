@@ -2031,7 +2031,7 @@ cards" plus offline storage and sync. Three facts shaped it:
 - iOS delivers server-sent push only through APNs, with credentials from an
   Apple Developer account, which doesn't exist yet. It also can't be tested
   properly on the Simulator.
-- Review already worked offline (D-05x): the queue is saved on the phone
+- Review already worked offline (D-041, D-059): the queue is saved on the phone
   and ratings are queued for later.
 
 **Decision — reminders (Adam chose this, 2026-11-29).** The phone schedules
