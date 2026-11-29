@@ -48,6 +48,83 @@ MAX_PAGE_BYTES = 12 * 1024 * 1024
 MAX_PDF_BYTES = 50 * 1024 * 1024
 MAX_PAGES_PER_SOURCE = 50
 
+# A job still "queued" this long after it was created never reached a worker
+# (the hand-off failed, or no worker was running). Without this a retry would
+# keep answering "already running" for a job that will never run (D-060).
+JOB_LOST_AFTER_MINUTES = 15
+LOST_JOB_ERROR = "This job never started. It was retried."
+QUEUE_DOWN_ERROR = (
+    "Reading and card-making aren't available right now. Your pages are saved; "
+    "try again in a few minutes."
+)
+
+
+def _job_in_flight(cur, source_id, job_type):
+    """The job already working on this source, or None.
+
+    A double tap joins the job in flight rather than paying twice. A job left
+    "queued" past JOB_LOST_AFTER_MINUTES is marked failed and ignored, so the
+    student can retry it.
+    """
+    cur.execute(
+        "SELECT id, status, "
+        "created_at < CURRENT_TIMESTAMP - make_interval(mins => %s) "
+        "FROM student_jobs WHERE source_id = %s AND type = %s "
+        "AND status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1",
+        (JOB_LOST_AFTER_MINUTES, source_id, job_type),
+    )
+    row = cur.fetchone()
+    if row is None:
+        return None
+    job_id, status, lost = row
+    if status == "queued" and lost:
+        cur.execute(
+            "UPDATE student_jobs SET status = 'failed', error = %s, "
+            "finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
+            "WHERE id = %s AND status = 'queued'",
+            (LOST_JOB_ERROR, job_id),
+        )
+        return None
+    return job_id
+
+
+def _dispatch(task, source_id, job_id, restore_status, *extra):
+    """Hand a job to the worker. Returns False if it could not be queued.
+
+    The job row is committed before this runs, so a failed hand-off used to
+    leave the job "queued" and the source stuck mid-status forever. Now the
+    job is marked failed and the source goes back to the status it had, so
+    the student sees a clear message and can simply try again (D-060).
+    """
+    if not config.FEATURE_ASYNC_TASKS:
+        # Synchronous only as a development convenience: a 20-page source
+        # will outlive any request timeout.
+        logger.warning("FEATURE_ASYNC_TASKS is off; running %s inline", task.name)
+        task(g.user_id, source_id, job_id, *extra)
+        return True
+    try:
+        task.delay(g.user_id, source_id, job_id, *extra)
+        return True
+    except Exception:
+        logger.error("Could not queue %s for source %s", task.name, source_id, exc_info=True)
+        with student_cursor() as cur:
+            cur.execute(
+                "UPDATE student_jobs SET status = 'failed', error = %s, "
+                "finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = %s",
+                (QUEUE_DOWN_ERROR, job_id),
+            )
+            cur.execute(
+                "UPDATE student_sources SET status = %s, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = %s",
+                (restore_status, source_id),
+            )
+        return False
+
+
+def _queue_down():
+    return jsonify({"error": QUEUE_DOWN_ERROR, "code": "queue_unavailable"}), 503
+
 
 def _bad(message, status=400):
     return jsonify({"error": message}), status
@@ -533,17 +610,15 @@ def start_extraction(source_id):
         if source is None:
             return _bad("Source not found", 404)
 
+        previous_status = source[0]
         if source[0] == "extracting":
-            cur.execute(
-                "SELECT id FROM student_jobs WHERE source_id = %s AND type = 'extract' "
-                "AND status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1",
-                (source_id,),
-            )
-            running = cur.fetchone()
+            running = _job_in_flight(cur, source_id, "extract")
             if running:
                 # Idempotent: a double tap returns the job already in flight
                 # rather than paying for the same pages twice.
-                return jsonify({"job_id": running[0], "status": "already running"}), 202
+                return jsonify({"job_id": running, "status": "already running"}), 202
+            # The extraction it was waiting on is gone: start from "uploaded".
+            previous_status = "uploaded"
 
         cur.execute(
             "SELECT count(*) FROM student_source_pages "
@@ -573,14 +648,8 @@ def start_extraction(source_id):
 
     from workers.student_tasks import extract_source
 
-    if config.FEATURE_ASYNC_TASKS:
-        extract_source.delay(g.user_id, source_id, job_id)
-    else:
-        # Synchronous only as a development convenience. Real scans must not
-        # run this way: a 20-page source will outlive any request timeout.
-        logger.warning("FEATURE_ASYNC_TASKS is off; extracting synchronously")
-        extract_source(g.user_id, source_id, job_id)
-
+    if not _dispatch(extract_source, source_id, job_id, previous_status):
+        return _queue_down()
     return jsonify({"job_id": job_id, "pages_queued": pending, "status": "queued"}), 202
 
 
@@ -672,8 +741,9 @@ def update_page_text(page_id):
 # ---------------------------------------------------------------------------
 
 
-def _queue_generation(source_id, regenerate):
-    """Create a generate job and dispatch it. Returns the job id."""
+def _queue_generation(source_id, regenerate, previous_status):
+    """Create a generate job and dispatch it. Returns the job id, or None if
+    it could not be queued."""
     with student_cursor() as cur:
         cur.execute(
             "INSERT INTO student_jobs (user_id, source_id, type, status) "
@@ -689,11 +759,8 @@ def _queue_generation(source_id, regenerate):
 
     from workers.student_tasks import generate_source
 
-    if config.FEATURE_ASYNC_TASKS:
-        generate_source.delay(g.user_id, source_id, job_id, regenerate)
-    else:
-        logger.warning("FEATURE_ASYNC_TASKS is off; generating synchronously")
-        generate_source(g.user_id, source_id, job_id, regenerate)
+    if not _dispatch(generate_source, source_id, job_id, previous_status, regenerate):
+        return None
     return job_id
 
 
@@ -717,15 +784,13 @@ def start_generation(source_id):
         source = cur.fetchone()
         if source is None:
             return _bad("Source not found", 404)
+        previous_status = source[0]
         if source[0] == "generating":
-            cur.execute(
-                "SELECT id FROM student_jobs WHERE source_id = %s AND type = 'generate' "
-                "AND status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1",
-                (source_id,),
-            )
-            running = cur.fetchone()
+            running = _job_in_flight(cur, source_id, "generate")
             if running:
-                return jsonify({"job_id": running[0], "status": "already running"}), 202
+                return jsonify({"job_id": running, "status": "already running"}), 202
+            # Pages are read (checked below), so the source is ready to generate.
+            previous_status = "ready"
 
         cur.execute(
             "SELECT count(*) FROM student_source_pages "
@@ -735,7 +800,9 @@ def start_generation(source_id):
         if int(cur.fetchone()[0]) == 0:
             return _bad("Read the pages before generating from them", 409)
 
-    job_id = _queue_generation(source_id, regenerate)
+    job_id = _queue_generation(source_id, regenerate, previous_status)
+    if job_id is None:
+        return _queue_down()
     return jsonify({"job_id": job_id, "regenerate": regenerate, "status": "queued"}), 202
 
 
@@ -758,6 +825,21 @@ def get_deck(source_id):
         if src is None:
             return _bad("Source not found", 404)
 
+        # The job first, then the items (D-062). Each statement here sees what
+        # was committed when it started (READ COMMITTED), and the worker
+        # commits the cards and status='done' together. Read in the other
+        # order, a poll landing mid-commit saw zero cards and then 'done', and
+        # the app told the student no cards had been made. Seeing 'done'
+        # first guarantees the cards stored with it are visible below.
+        cur.execute(
+            """SELECT items_generated, items_rejected, rejected_samples, status, error
+                 FROM student_jobs
+                WHERE source_id = %s AND type = 'generate'
+             ORDER BY created_at DESC LIMIT 1""",
+            (source_id,),
+        )
+        job = cur.fetchone()
+
         cur.execute(
             """SELECT c.id, c.type, c.front, c.back, c.source_quote, c.status,
                       c.user_edited, p.page_no
@@ -779,15 +861,6 @@ def get_deck(source_id):
             (source_id,),
         )
         exercises = cur.fetchall()
-
-        cur.execute(
-            """SELECT items_generated, items_rejected, rejected_samples, status, error
-                 FROM student_jobs
-                WHERE source_id = %s AND type = 'generate'
-             ORDER BY created_at DESC LIMIT 1""",
-            (source_id,),
-        )
-        job = cur.fetchone()
 
     return (
         jsonify(
@@ -961,10 +1034,12 @@ def review_queue():
         cur.execute(
             f"""SELECT c.id, c.type, c.front, c.back, c.source_quote, c.course_id,
                        p.page_no, s.due_at, s.stability, s.difficulty, s.reps,
-                       s.lapses, s.state, s.step, s.last_reviewed_at
+                       s.lapses, s.state, s.step, s.last_reviewed_at,
+                       src.title, c.source_page_id
                   FROM student_cards c
              LEFT JOIN student_card_state s ON s.card_id = c.id
              LEFT JOIN student_source_pages p ON p.id = c.source_page_id
+             LEFT JOIN student_sources src ON src.id = c.source_id
                  WHERE c.status = 'active'
                    AND (s.due_at IS NULL OR s.due_at <= CURRENT_TIMESTAMP)
                    {course_filter}
@@ -994,6 +1069,10 @@ def review_queue():
                 "source_quote": r[4],
                 "course_id": r[5],
                 "page_no": r[6],
+                # Additive (N3): the app titles each card window with its
+                # source and links to the page photo. Older clients ignore them.
+                "source_title": r[15],
+                "source_page_id": r[16],
                 "reps": state.reps,
                 "state": state.state,
                 # Shown on the buttons so the student can see what they are choosing.
@@ -1092,6 +1171,64 @@ def review_card(card_id):
         ),
         200,
     )
+
+
+@bp.route(f"{API}/cards/<card_id>/ask", methods=["POST"])
+@csrf_exempt
+@require_auth
+@rate_limit("10 per minute")
+@rate_limit("120 per hour")
+def ask_about_card(card_id):
+    """Answer a question about one card, from the card's own page (D-058).
+
+    Synchronous: one short AI call while the student waits, like marking.
+    The citation in the answer is built from the page text, never taken from
+    the model (services/student/ask.py). Conversations are not stored; the
+    app sends the last few turns for context.
+    """
+    from services.student import ask
+
+    data = request.get_json(silent=True) or {}
+    try:
+        question = ask.clean_question(data.get("question"))
+    except ask.AskInputError as exc:
+        return _bad(str(exc))
+    history = ask.clean_history(data.get("history"))
+
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            """SELECT c.front, c.back, p.extracted_text, p.page_no
+                 FROM student_cards c
+            LEFT JOIN student_source_pages p ON p.id = c.source_page_id
+                WHERE c.id = %s AND c.status <> 'deleted'""",
+            (card_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return _bad("Card not found", 404)
+        try:
+            remaining = usage.check_question_allowance(cur, g.user_id)
+        except usage.UsageLimitExceeded as exc:
+            return jsonify({"error": str(exc), "scope": exc.scope, "limit": exc.limit}), 429
+
+    from services.student.provider import ProviderError
+
+    try:
+        result, meta = ask.answer(
+            {"front": row[0], "back": row[1]}, row[2], row[3], question, history
+        )
+    except ProviderError:
+        logger.warning("Ask failed for card %s", card_id, exc_info=True)
+        return _bad("We couldn't answer that just now. Try again in a moment.", 503)
+
+    from workers.student_tasks import _log_ai_call
+
+    with student_cursor() as cur:
+        usage.record_question(cur, g.user_id)
+        _log_ai_call(cur, g.user_id, None, meta)
+
+    result["questions_left_today"] = max(0, remaining - 1)
+    return jsonify(result), 200
 
 
 @bp.route(f"{API}/practice", methods=["GET"])
@@ -1614,16 +1751,12 @@ def start_solve(source_id):
         if source[0] != "problem":
             return _bad("Solve mode needs a source created with mode 'problem'", 409)
 
-        cur.execute(
-            "SELECT id FROM student_jobs WHERE source_id = %s AND type = 'solve' "
-            "AND status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1",
-            (source_id,),
-        )
-        running = cur.fetchone()
+        running = _job_in_flight(cur, source_id, "solve")
         if running:
             # Idempotent, same as extraction: a double tap joins the job in
             # flight instead of paying for the same photo twice.
-            return jsonify({"job_id": running[0], "status": "already running"}), 202
+            return jsonify({"job_id": running, "status": "already running"}), 202
+        previous_status = "uploaded" if source[1] == "solving" else source[1]
 
         cur.execute(
             "SELECT count(*) FROM student_source_pages WHERE source_id = %s",
@@ -1651,12 +1784,8 @@ def start_solve(source_id):
 
     from workers.student_tasks import solve_problem
 
-    if config.FEATURE_ASYNC_TASKS:
-        solve_problem.delay(g.user_id, source_id, job_id)
-    else:
-        logger.warning("FEATURE_ASYNC_TASKS is off; solving synchronously")
-        solve_problem(g.user_id, source_id, job_id)
-
+    if not _dispatch(solve_problem, source_id, job_id, previous_status):
+        return _queue_down()
     return jsonify({"job_id": job_id, "status": "queued"}), 202
 
 

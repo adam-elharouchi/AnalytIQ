@@ -55,6 +55,8 @@ class TestReviewQueue:
                 None,
                 None,
                 None,
+                "Lecture 4",
+                "page-3",
             ),
         ]
         cursor.fetchone.return_value = (1,)
@@ -62,10 +64,57 @@ class TestReviewQueue:
         assert len(body["cards"]) == 1 and body["due_total"] == 1
         assert "due_at IS NULL" in _statements(cursor)
 
+    def test_each_card_says_which_source_and_page_it_came_from(
+        self, client, student_cursor, cursor
+    ):
+        """The app titles the card window with these and links to the photo (N3)."""
+        cursor.fetchall.return_value = [
+            (
+                "c-1",
+                "basic",
+                "F",
+                "B",
+                "q",
+                None,
+                3,
+                None,
+                None,
+                None,
+                0,
+                0,
+                None,
+                None,
+                None,
+                "Lecture 4",
+                "page-3",
+            ),
+        ]
+        cursor.fetchone.return_value = (1,)
+        card = client.get("/api/v1/student/review/queue", headers=AUTH).get_json()["cards"][0]
+        assert card["source_title"] == "Lecture 4" and card["source_page_id"] == "page-3"
+
     def test_each_card_carries_its_button_intervals(self, client, student_cursor, cursor):
         """So the student can see what each rating costs before choosing."""
         cursor.fetchall.return_value = [
-            ("c-1", "basic", "F", "B", "q", None, 1, None, None, None, 0, 0, None, None, None),
+            (
+                "c-1",
+                "basic",
+                "F",
+                "B",
+                "q",
+                None,
+                1,
+                None,
+                None,
+                None,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
         ]
         cursor.fetchone.return_value = (1,)
         card = client.get("/api/v1/student/review/queue", headers=AUTH).get_json()["cards"][0]
@@ -198,15 +247,26 @@ class TestSubmitAttempt:
         from unittest.mock import patch
 
         cursor.fetchone.side_effect = [
-            ("short", None, None, None, "- Mentions discounting", None, "Explain NPV.",
-             ["Mentions discounting"]),
+            (
+                "short",
+                None,
+                None,
+                None,
+                "- Mentions discounting",
+                None,
+                "Explain NPV.",
+                ["Mentions discounting"],
+            ),
             ("attempt-1",),
         ]
         with patch("blueprints.student.usage.check_grading_allowance"), patch(
             "blueprints.student.usage.record_grading"
         ), patch(
             "services.student.provider.grade_answer",
-            return_value=([{"point_index": 0, "met": True, "evidence": "it discounts cash flows"}], {}),
+            return_value=(
+                [{"point_index": 0, "met": True, "evidence": "it discounts cash flows"}],
+                {},
+            ),
         ):
             body = client.post(
                 "/api/v1/student/exercises/e-1/attempt",

@@ -210,6 +210,10 @@ STUDENT_SOLVE_TIMEOUT_SECONDS = float(os.getenv("STUDENT_SOLVE_TIMEOUT_SECONDS",
 # who marks ten answers should still be able to scan their lecture (D-034).
 STUDENT_DAILY_GRADING_LIMIT = int(os.getenv("STUDENT_DAILY_GRADING_LIMIT", 40))
 
+# "Ask about this card": one AI call per question, while the student waits.
+# Its own cap for the same reason as marking (D-034, D-058).
+STUDENT_DAILY_QUESTION_LIMIT = int(os.getenv("STUDENT_DAILY_QUESTION_LIMIT", 30))
+
 # Token prices, per million tokens, for the cost figures in
 # services/student/analytics.py. Configuration rather than constants because
 # model prices change without warning and a stale constant would quietly make

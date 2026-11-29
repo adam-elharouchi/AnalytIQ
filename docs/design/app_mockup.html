@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>AnalytIQ app — design direction</title>
+<style>
+:root{
+  --bg:#111827; --surface:#1a2235; --card:#1f283a; --raised:rgba(34,44,62,.72);
+  --border:rgba(255,255,255,.10); --border-strong:rgba(226,232,240,.18);
+  --text:#f0f4ff; --text-2:#929baf;
+  --brand:#2569f4; --brand-press:#1d5ad4; --brand-text:#5b8cff; --brand-tint:rgba(37,105,244,.14);
+  --success:#10b981; --warning:#f59e0b; --danger:#f87171;
+  --dot-r:#ef4444; --dot-y:#f59e0b; --dot-g:#10b981;
+  --font:system-ui,-apple-system,"SF Pro Text",Roboto,sans-serif; --mono:"SF Mono",Menlo,monospace;
+  --r-sm:6px; --r-md:10px; --r-lg:14px; --r-xl:20px;
+}
+*{box-sizing:border-box;margin:0}
+body{background:#0b0f19;font-family:var(--font);color:var(--text);padding:32px;display:flex;gap:28px;flex-wrap:wrap;justify-content:center}
+.phone{width:375px;height:812px;border-radius:44px;background:var(--bg);overflow:hidden;position:relative;border:8px solid #000;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.label{position:absolute;top:-28px;left:0;font-size:13px;color:#8e97aa}
+.wrap{position:relative}
+.status{height:44px;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font-size:14px;font-weight:600;position:relative;z-index:5}
+/* the signature: a window */
+.win{background:var(--raised);backdrop-filter:blur(12px);border:1px solid var(--border-strong);border-radius:var(--r-lg);box-shadow:0 8px 32px rgba(0,0,0,.45);overflow:hidden}
+.bar{display:flex;align-items:center;gap:6px;padding:8px 12px;background:rgba(100,116,139,.28);border-bottom:1px solid rgba(226,232,240,.12)}
+.dot{width:9px;height:9px;border-radius:50%}.r{background:var(--dot-r)}.y{background:var(--dot-y)}.g{background:var(--dot-g)}
+.fname{margin-left:auto;white-space:nowrap;font-family:var(--mono);font-size:11px;color:rgba(255,255,255,.55)}
+.wbody{padding:12px 14px;font-family:var(--mono);font-size:11px;line-height:1.65;color:#e6ebf5}
+.c{color:#8e97aa}.k{color:#a78bfa}.n{color:#fbbf24}.s{color:#6ee7b7}
+.cursor{color:var(--brand-text);animation:blink 1s step-end infinite}@keyframes blink{50%{opacity:0}}
+.float{position:absolute;animation:float 14s ease-in-out infinite}
+@keyframes float{0%,100%{transform:translateY(0) rotate(0)}25%{transform:translateY(-8px) rotate(.3deg)}50%{transform:translateY(-14px) rotate(-.2deg)}75%{transform:translateY(-6px) rotate(.15deg)}}
+@media (prefers-reduced-motion:reduce){.float,.cursor{animation:none}}
+.veil{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(17,24,39,.35),rgba(17,24,39,.2) 35%,rgba(17,24,39,.85) 62%,var(--bg) 75%);z-index:2}
+.wordmark{font-weight:800;letter-spacing:-.02em}.wordmark b{color:var(--brand-text);font-weight:800}
+.btn{display:flex;align-items:center;justify-content:center;height:52px;border-radius:var(--r-md);font-size:16px;font-weight:600;border:1px solid transparent;width:100%}
+.btn-p{background:var(--brand);color:#fff}.btn-g{border-color:var(--border-strong);color:var(--text);background:transparent}
+.field{display:block;margin-bottom:14px}.field span{display:block;font-size:13px;color:var(--text-2);margin-bottom:6px}
+.input{height:50px;border-radius:var(--r-md);background:var(--surface);border:1px solid var(--border);padding:0 14px;display:flex;align-items:center;font-size:16px;color:var(--text-2)}
+.input.focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-tint);color:var(--text)}
+.header{display:flex;align-items:center;padding:6px 20px 14px}.header h1{font-size:28px;font-weight:800;letter-spacing:-.02em;flex:1}
+.gear{width:36px;height:36px;border-radius:50%;background:var(--surface);border:1px solid var(--border);display:grid;place-items:center;color:var(--text-2)}
+.tabs{position:absolute;bottom:0;left:0;right:0;height:84px;background:rgba(26,34,53,.92);backdrop-filter:blur(14px);border-top:1px solid var(--border);display:flex;padding-top:8px}
+.tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--text-2)}
+.tab.on{color:var(--brand-text)}.tab svg{width:24px;height:24px}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:4px 10px;border-radius:99px;background:var(--brand-tint);color:var(--brand-text)}
+.muted{color:var(--text-2)}
+.row{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--border)}
+.row:last-child{border:0}
+.thumb{width:40px;height:50px;border-radius:6px;background:linear-gradient(160deg,#2a3550,#1a2235);border:1px solid var(--border)}
+.rate{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.rate div{height:58px;border-radius:var(--r-md);background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:14px;font-weight:600}
+.rate small{font-size:11px;font-weight:400;color:var(--text-2);margin-top:2px}
+.quote{border-left:2px solid var(--brand);padding:2px 0 2px 10px;color:#c9d2e3}
+.iq{width:20px;height:20px;border-radius:50%;background:var(--brand);color:#fff;font-size:9px;font-weight:800;display:grid;place-items:center}
+.msg{font-size:13px;line-height:1.45;padding:8px 11px;border-radius:12px;max-width:88%;border:1px solid var(--border)}
+.msg.me{align-self:flex-end;background:var(--brand);border-color:transparent;color:#fff;border-bottom-right-radius:4px}
+.msg.ai{align-self:flex-start;background:var(--surface);border-bottom-left-radius:4px}
+.cite{display:block;margin-top:5px;font-size:11px;color:var(--brand-text)}
+.ask{display:flex;align-items:center;height:40px;border-radius:20px;background:var(--surface);border:1px solid var(--border);padding:0 4px 0 14px;font-size:13px;color:var(--text-2)}
+.ask span{flex:1}.send{width:32px;height:32px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font-style:normal;font-weight:700}
+.progress{height:4px;border-radius:2px;background:var(--surface);overflow:hidden}.progress i{display:block;height:100%;width:38%;background:var(--brand)}
+</style></head><body>
+
+<!-- 1. Sign in: the form inside a window, background windows drifting (chosen 2026-11-27) -->
+<div class="wrap"><div class="label">1 · Sign in</div><div class="phone">
+  <div class="status"><span>9:41</span><span>●●●</span></div>
+  <div class="win float" style="top:54px;left:-40px;width:200px;animation-duration:14s;opacity:.75">
+    <div class="bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="fname">lecture_04.pdf · p.12</span></div>
+    <div class="wbody"><span class="c"># Derivative of a product</span><br>d/dx[f·g] = f′g + fg′</div></div>
+  <div class="win float" style="top:78px;right:-46px;width:190px;animation-duration:17s;animation-delay:-5s;opacity:.75">
+    <div class="bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="fname">solve.py</span></div>
+    <div class="wbody"><span class="k">solve</span>(x**2 - 5*x + 6)<br>→ x = <span class="n">2</span>, <span class="n">3</span> <span class="s">✓</span></div></div>
+  <div class="win float" style="bottom:36px;right:-30px;width:180px;animation-duration:20s;animation-delay:-9s;opacity:.5">
+    <div class="bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="fname">card 7 of 24</span></div>
+    <div class="wbody">What does the chain rule say?</div></div>
+  <div style="position:absolute;inset:0;background:radial-gradient(ellipse at 50% 58%,rgba(17,24,39,.92) 30%,rgba(17,24,39,.45) 80%);z-index:2"></div>
+  <div style="position:absolute;left:0;right:0;top:196px;text-align:center;z-index:3">
+    <div class="wordmark" style="font-size:40px">Analyt<b>IQ</b></div>
+    <p class="muted" style="font-size:16px;line-height:1.45;margin:8px auto 0;max-width:290px">Study what you were actually taught.</p>
+  </div>
+  <div class="win" style="position:absolute;left:20px;right:20px;top:318px;z-index:3;background:rgba(31,40,58,.9)">
+    <div class="bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="fname">sign_in</span></div>
+    <div style="padding:20px 18px 18px">
+      <label class="field"><span>Email</span><div class="input focus">sam@university.edu</div></label>
+      <div class="btn btn-p" style="margin-bottom:10px">Email me a sign-in link</div>
+      <div class="btn btn-g">Use a password instead</div>
+      <p class="muted" style="font-size:13px;text-align:center;margin-top:16px">New here? <span style="color:var(--brand-text);font-weight:600">Create an account</span></p>
+    </div>
+  </div>
+</div></div>
+
+<!-- 2. Home -->
+<div class="wrap"><div class="label">2 · Home</div><div class="phone">
+  <div class="status"><span>9:41</span><span>●●●</span></div>
+  <div class="header"><h1>Today</h1><div class="gear">⚙</div></div>
+  <div style="padding:0 20px">
+    <div class="win" style="margin-bottom:16px">
+      <div class="bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="fname">due_today</span></div>
+      <div style="padding:18px 16px">
+        <div style="display:flex;align-items:baseline;gap:8px"><span style="font-size:44px;font-weight:800;letter-spacing:-.03em">18</span><span class="muted">cards due</span></div>
+        <p class="muted" style="font-size:14px;margin:4px 0 16px">About 6 minutes · Calculus I, Microeconomics</p>
+        <div class="btn btn-p">Start review</div>
+      </div>
+    </div>
+    <div class="btn btn-g" style="margin-bottom:24px">Scan new pages</div>
+    <div style="font-size:13px;font-weight:600;color:var(--text-2);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px">Recent scans</div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg)">
+      <div class="row"><div class="thumb"></div><div style="flex:1"><div style="font-weight:600">Lecture 4 — Derivatives</div><div class="muted" style="font-size:13px">12 pages · 24 cards</div></div><span class="pill">New</span></div>
+      <div class="row"><div class="thumb"></div><div style="flex:1"><div style="font-weight:600">Supply &amp; demand notes</div><div class="muted" style="font-size:13px">5 pages · 11 cards</div></div></div>
+    </div>
+  </div>
+  <div class="tabs">
+    <div class="tab on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</div>
+    <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg>Scan</div>
+    <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h10M4 17h7"/><path d="M15 16l2 2 4-4"/></svg>Solve</div>
+    <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="7" width="14" height="13" rx="2"/><path d="M8 4h11a1 1 0 0 1 1 1v11"/></svg>Decks</div>
+  </div>
+</div></div>
+
+<!-- 3. Review -->
+<div class="wrap"><div class="label">3 · Review (a card is a window)</div><div class="phone">
+  <div class="status"><span>9:41</span><span>●●●</span></div>
+  <div style="padding:6px 20px 0;display:flex;align-items:center;gap:12px"><span class="muted" style="font-size:22px">✕</span><div class="progress" style="flex:1"><i></i></div><span class="muted" style="font-size:13px">7/18</span></div>
+  <div style="padding:22px 20px 0">
+    <div class="win">
+      <div class="bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i><span class="fname">lecture_04.pdf · p.12</span></div>
+      <div style="padding:22px 18px 20px">
+        <div style="font-size:21px;font-weight:700;line-height:1.35;margin-bottom:22px">What is the derivative of f(x)·g(x)?</div>
+        <div style="height:1px;background:var(--border);margin-bottom:18px"></div>
+        <div style="font-family:var(--mono);font-size:17px;margin-bottom:18px">f′(x)·g(x) + f(x)·g′(x)</div>
+        <div class="muted" style="font-size:12px;margin-bottom:6px">From your slide</div>
+        <div class="quote" style="font-size:14px;line-height:1.5">“The product rule: differentiate each factor in turn, keeping the other fixed.”</div>
+      </div>
+    </div>
+    <div class="muted" style="font-size:13px;text-align:center;margin:20px 0 10px">How well did you know it?</div>
+    <div class="rate">
+      <div style="color:var(--danger)">Again<small>1m</small></div>
+      <div style="color:var(--warning)">Hard<small>8m</small></div>
+      <div style="color:var(--success)">Good<small>2d</small></div>
+      <div style="color:var(--brand-text)">Easy<small>5d</small></div>
+    </div>
+    <!-- Ask IQ: the playground's Code Assistant, reborn as a tutor for this card -->
+    <div class="win" style="margin-top:16px">
+      <div class="bar"><span class="iq">IQ</span><span style="font-size:12px;font-weight:600;margin-left:4px">Ask about this card</span><span class="fname">p.12</span></div>
+      <div style="padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px">
+        <div class="msg me">Why isn't it just f′(x)·g′(x)?</div>
+        <div class="msg ai">Because both factors change at once. Hold g still and f moves: f′g. Hold f still: fg′. Add the two. <span class="cite">↳ p.12, “differentiate each factor in turn”</span></div>
+        <div class="ask"><span>Ask a follow-up…</span><i class="send">↑</i></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+</body></html>

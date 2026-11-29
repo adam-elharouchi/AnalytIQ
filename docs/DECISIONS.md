@@ -1530,3 +1530,266 @@ that a runaway loop is still stopped, exactly at the configured number.
 filled from that file, those variables override this default and
 production keeps 50. They should be deleted from Render, or set to the
 new values.
+
+---
+
+## D-056 — The native app's look: the website's floating windows, given a job
+**Date:** 2026-11-27 · **Phase:** N2 (design) · **Decided by:** Adam
+
+**Decided.** The native app is built from the design system in
+`docs/APP_DESIGN.md`, with `docs/design/app_mockup.html` as the reference.
+Its signature is the frosted "IDE window" from the website hero
+(`static/js/hero-bg-animation.js`): three traffic-light dots, a mono title,
+glass over navy. In the app the window frames the student's own material.
+A flashcard's title bar names its source page (`lecture_04.pdf · p.12`), a
+solve result is `solve.py` with a verified mark, and home's due count is
+`due_today`. Everything else is plain surfaces.
+
+**The sign-in screen is the form inside a `sign_in` window** (mockup
+version 1b), with the AnalytIQ wordmark centred above it and dimmed windows
+drifting behind. Adam picked it over 1a, which had a plain form under the
+windows. The form window itself does not move: a drifting text field is
+hard to tap.
+
+**Alternatives.**
+- **The student PWA's flat look.** Rejected: it has the colours but none of
+  the personality.
+- **The website's windows as pure decoration, full of pandas code.**
+  Rejected: that is the professor product's story, not a student's.
+
+**One fix carried in.** Brand blue `#2569f4` as *text* is 3.3–3.7:1 on the
+dark surfaces, below WCAG AA for small text. The app uses `#5b8cff` for
+blue text and icons (5.0–5.6:1) and keeps `#2569f4` for fills. The website
+has the same problem. It is not fixed there, because the web app is being
+retired (`docs/NATIVE_APP_PLAN.md` §6).
+
+**Dark only at launch.** The windows only read on navy. A light theme is a
+later decision.
+
+**Still open.** The app icon. The candidate is the "IQ" monogram, white on
+brand blue, matching `static/favicon.svg`.
+
+---
+
+## D-057 — Bundle ID `com.myanalytiq.app`, in a repository of its own
+**Date:** 2026-11-27 · **Phase:** N0 · **Decided by:** Adam
+
+**Decided.**
+- **Bundle ID.** The app's identifier is `com.myanalytiq.app`, used as
+  the iOS bundle ID and as the Android package name.
+- **Repository.** The Expo app lives in its own private repository,
+  `adam-elharouchi/AnalytIQ-App`, not in this one.
+
+**Why this ID.** It is reverse-DNS on the `.com`, which Adam keeps. The
+`.org` lapses in December 2026 (`CLAUDE.md`). The ID has no hyphens,
+which Android rejects, and no marketing name that might change. It
+cannot change after release: a new ID is a new store listing, and the
+app loses its installs and reviews. It is already the example in
+`.env.example`.
+
+**Why a separate repository.**
+- **Separate toolchains and CI.** The app has its own (Node, Expo, EAS
+  builds). This one is Python, and its CI gates (flake8, black, mypy)
+  would have to learn to skip a JavaScript tree.
+- **The web code is going.** `docs/NATIVE_APP_PLAN.md` §6 removes it
+  after the app ships. A repository shared with the app would be
+  mid-surgery the whole time.
+- **Contract test.** The two repositories meet only at `/api/v1`, and
+  `tests/integration/test_native_client_contract.py` guards that seam
+  from this side.
+
+**What it costs.** An API change and the client change that uses it land
+as two pull requests rather than one. The 426 `update_required` gate
+(D-051) and the `/api/v1` pin exist for this.
+
+**Render settings this unlocks.**
+- `IOS_BUNDLE_ID=com.myanalytiq.app`
+- `ANDROID_PACKAGE_NAME=com.myanalytiq.app`
+
+The `/.well-known` files still 404 until `APPLE_TEAM_ID` and the
+Android signing fingerprint exist as well. Those need the Apple
+Developer and Play accounts.
+
+---
+
+## D-058 — "Ask about this card": answers from the card's page, with a citation the server checks
+**Date:** 2026-11-27 · **Phase:** N3 · **Decided by:** Adam (N3 go-ahead)
+
+**Decided.**
+- **The route.** `POST /api/v1/student/cards/<id>/ask` takes `{question,
+  history}` and answers synchronously, like marking: one short call while
+  the student waits.
+- **The context.** The model sees the card and the extracted text of the
+  card's own page. It is asked to quote the sentence it relied on.
+- **The citation is built, not believed** (`services/student/ask.py`).
+  The quote is looked up in the page text with the same check Phase 3
+  uses for card quotes (`quote_is_grounded`). If it is found, the
+  citation is the page's own spelling of those words. If it is not
+  found, or is too short, there is no citation and the answer is
+  labelled as not from the page (`from_page: false`). This is the
+  project's main rule applied once more: ship the fact, not the claim.
+- **Limits.** A daily cap, `STUDENT_DAILY_QUESTION_LIMIT` (default 30).
+  It has its own counter, `student_usage_daily.questions_asked`
+  (migration 025), and fails closed like the others. The route is also
+  rate-limited to 10 a minute and 120 an hour. A failed model call costs
+  nothing.
+- **No conversation storage.** The app sends at most the last six turns
+  for context. Nothing about the conversation is written except the
+  counter and an `student_ai_logs` row (model, latency, prompt version),
+  never the question or the answer.
+
+**Why not store conversations.** It is less to secure, less to delete on
+account deletion, and nothing in N3 needs history across sessions. That
+can be added later if a reason appears.
+
+**Why a separate cap, not the page or marking allowance.** Same reason as
+D-034: one activity must not use up another's. A curious evening of
+questions should not stop tomorrow's scan.
+
+**Also.** `GET /review/queue` now returns `source_title` and
+`source_page_id` for each card. Both are additive. The app titles each
+card window with them and links to the page photo.
+
+---
+
+## D-059 — Offline review: refused ratings are dropped, only "try later" stops the replay
+**Date:** 2026-11-27 · **Phase:** N3 (app, adam-elharouchi/AnalytIQ-App) · **Decided by:** Adam (N3 go-ahead)
+
+The native app keeps the due queue in SQLite and replays ratings made
+offline before the next queue loads, as the PWA does with localStorage.
+One rule changes from the PWA.
+
+**The PWA's bug.** `flushPending` stops at the first failed replay to
+keep order, but "failed" included permanent refusals. A card deleted after
+it was rated offline answers 404 forever, so every rating queued behind it
+was stuck for good.
+
+**Decided.**
+- **Retried later:** a replay that fails for a transient reason. That
+  means no connection, 401 (signed out; the refresh handles it), 408, 429
+  or 5xx. The replay stops there, so order is kept and nothing is sent
+  twice.
+- **Dropped:** any other 4xx. The replay goes on.
+- **Not changed:** offline ratings are timed by the server when they
+  arrive, as the PWA's are. Sending the tap time would mean trusting the
+  phone's clock, which is a separate decision.
+
+Each rule has a test that fails when it is reverted. The tests are in the
+app repository (`__tests__/review.test.ts`, `__tests__/useReview.test.tsx`).
+## D-060 — Background jobs: TLS to Redis, a failed hand-off fails cleanly, a lost job can be retried
+**Date:** 2026-11-27 · **Phase:** N3 (found testing the native app's scan) · **Decided by:** Adam (go-ahead)
+
+*(D-058 and D-059 are reserved for N3's Ask endpoint and offline review
+queue. They land with those pull requests.)*
+
+**What was found.** A real scan from the iPhone Simulator against
+production uploaded fine, then `POST /sources/<id>/extract` returned 500.
+The Render log shows the cause:
+
+> `ValueError: A rediss:// URL must have parameter ssl_cert_reqs`
+
+- **The URL.** Production's `REDIS_URL` is `rediss://` (TLS). Celery will
+  not build its Redis result backend from a TLS URL unless told how to
+  verify the certificate. So every `.delay()` raised: every scan,
+  generation, solve and queued email. That covers the PWA and the
+  professor platform too, not only the app.
+- **The order of writes.** The routes commit their job row *before*
+  calling `.delay()`. When the hand-off failed, the job stayed `queued`
+  and the source stayed `extracting` forever. A retry answered "already
+  running" for a job no worker would ever receive.
+- **No worker.** The Render project's Production environment has one
+  service, the web app. The `analytiq-worker` that `render.yaml`
+  describes was never created, so even a successful hand-off would sit in
+  the queue. Adam is adding it. It is a paid Render service, so it is his
+  call.
+
+**Decided.**
+1. **TLS in code.** `workers/celery_app.py` sets `broker_use_ssl` and
+   `redis_backend_use_ssl` to `{"ssl_cert_reqs": CERT_REQUIRED}` whenever
+   the URL is `rediss://`.
+   - *Rejected: editing the URL on Render* to append
+     `?ssl_cert_reqs=CERT_REQUIRED`. It works, but it is invisible in the
+     repo and lost the next time the URL is copied from the provider.
+   - *Rejected: `CERT_NONE`.* It is the common copy-paste answer and turns
+     off the check that makes TLS worth having.
+2. **A failed hand-off fails cleanly** (`_dispatch`). The job is marked
+   `failed`, the source returns to the status it had, and the student gets
+   a 503: "Reading and card-making aren't available right now. Your pages
+   are saved; try again in a few minutes." This applies to extract,
+   generate and solve.
+3. **A lost job can be retried** (`_job_in_flight`). A job still `queued`
+   15 minutes after creation never reached a worker, so it is marked
+   `failed` and a retry starts a new one. A `running` job is never written
+   off, because a worker has it. The source stuck in production by this
+   test heals on its next retry.
+
+**Tested.**
+- One test builds Celery in a fresh process with a `rediss://` URL and
+  touches the backend. That is the exact line that raised in production.
+- Integration tests run `_job_in_flight` on real Postgres 14 under RLS.
+- Each fix was broken on purpose and watched fail. The list is in
+  `docs/BUILD_LOG.md`.
+
+---
+
+## D-061 — kombu is pinned alongside celery and redis
+**Date:** 2026-11-27 · **Phase:** N3 (the first Render worker) · **Decided by:** Adam (asked for the worker)
+
+**What happened.** The new `analytiq-worker` service built, went live, and
+crashed on its first connection:
+
+> `kombu.exceptions.VersionMismatch: Redis transport requires redis-py versions 6.1.0 or later. You have 5.0.1`
+
+`celery==5.3.4` and `redis==5.0.1` were pinned. kombu, celery's
+transport, was not, and celery 5.3.4 accepts any kombu below 6. So a
+fresh install took the newest, kombu 5.7, which refuses redis-py 5. The
+web service would have failed the same way on `.delay()`. No test opened a
+Redis connection, so nothing noticed.
+
+**Decided.** `kombu==5.3.4`, the release that goes with celery 5.3.4.
+- Tested against a real Redis 7 with redis-py 5.0.1: kombu 5.3.4, 5.4.2,
+  5.5.4 and 5.6.0 all connect, and 5.7 refuses.
+- A real `celery worker` on 5.3.4 connected, reported ready and answered
+  `inspect ping`.
+
+*Rejected: upgrading redis-py to 6.x.* The web app uses it for caching and
+rate limiting too. That upgrade should be done deliberately, with celery
+and kombu moving together, not as a side effect of a crash.
+
+**Tested.** `tests/unit/test_queue_dependencies.py` runs the exact check
+kombu runs on connect, with no server, and checks that all three are
+pinned. With kombu 5.7 installed it fails with the production error.
+Without the pin it fails too.
+
+---
+
+## D-062 — The deck reads the job's status before its items
+**Date:** 2026-11-27 · **Phase:** N3 (found in the first end-to-end run) · **Decided by:** Adam (go-ahead)
+
+**What happened.** On the first full run of the native app against
+production, Make cards finished with 3 cards stored, and the app said "No
+cards came out of these pages".
+- `GET /sources/<id>/deck` read the cards, then the exercises, then the
+  latest generate job, as separate statements.
+- Under READ COMMITTED each statement sees what was committed when it
+  starts. The worker commits the cards and `status='done'` in one
+  transaction.
+- A poll that landed during that commit saw zero cards and then `done`.
+  The app's rule, which is right, treats done-with-no-cards as a failure.
+
+**Decided.** Read the job first, then the items. If `done` is visible, the
+cards committed with it are visible to every later statement. The reverse
+interleaving (job still `running`, cards already there) only means the app
+polls once more.
+
+*Rejected: REPEATABLE READ for the request.* `student_cursor` already
+issues statements (role, `app.user_id`) before the route's first query.
+`SET TRANSACTION` must come first, so this would mean changing the shared
+student-isolation layer to fix one route. Ordering the reads fixes it
+locally, and the comment in the route says why.
+
+**Tested.** `tests/integration/test_deck_read_order.py` reproduces the
+race on a real Postgres. A worker connection holds the cards and `done`
+uncommitted, and commits straight after the request's first read past the
+source row. On the old order it fails with exactly the production symptom.
+On the new order it passes.

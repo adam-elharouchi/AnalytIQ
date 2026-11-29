@@ -1335,3 +1335,278 @@ or updated.
 
 
 **Tests: 1793 passed, 12 skipped, 0 failed.** flake8, black, bandit clean; mypy unchanged at 39.
+
+## 2026-11-27 — N2: the app shell and sign-in
+
+The first native code. It is in a new private repository,
+**`adam-elharouchi/AnalytIQ-App`**, on branch `claude/n2-shell-auth`
+(D-057). Nothing in this repository's code changed. Built with Expo SDK
+58, Expo Router and TypeScript, from the design agreed as D-056.
+
+| In the app repo | What it is |
+|---|---|
+| `src/theme/tokens.ts` | APP_DESIGN.md §5 as code; the only file with raw colours or sizes |
+| `src/components/Window.tsx`, `FloatingWindows.tsx` | the signature window; the drifting windows behind sign-in, still under Reduce Motion |
+| `src/api/client.ts` | every request sends `X-AnalytIQ-App-Version` and the platform, uses a bearer token, refreshes once on 401, and turns a 426 into the update screen |
+| `src/auth/tokenStore.ts` | tokens in the Keychain / Keystore, `WHEN_UNLOCKED_THIS_DEVICE_ONLY` |
+| `src/auth/session.tsx`, `src/app/_layout.tsx` | the session restored at launch; signed-in and signed-out screens split by `Stack.Protected` |
+| `src/app/(auth)/*`, `signin-link.tsx`, `reset-password.tsx` | sign in by link or password, sign up, forgot and reset password |
+| `src/app/+native-intent.tsx` | routes this API's `/reset-password.html` email links to the app's screen |
+| `app.json` | `com.myanalytiq.app`; `associatedDomains` and Android `intentFilters` for `/signin-link` and `/reset-password` |
+
+Home, Scan, Solve and Decks are labelled placeholders until N3 and N4.
+The icon is an "IQ" monogram drawn from shapes, so no font licence is
+involved. It is a placeholder until Adam picks the final icon.
+
+**Tests: 26 pass.** Each protection was broken on purpose, its test
+watched fail, then restored:
+
+| Broken on purpose | Test that failed |
+|---|---|
+| concurrent 401s each spend the refresh token | "renewed only once when several requests fail together" |
+| a 5xx from `/refresh` signs the student out | "keeps the session when the refresh fails for a reason that is not the student" |
+| version header dropped | "carries the app version, the platform and the bearer token" |
+| 426 ignored | "reports 426 to the app with the store link" |
+| a pending-approval account keeps its tokens | "an account awaiting approval is not signed in" |
+| Keychain protection weakened to `WHEN_UNLOCKED` | "writes every secret with this-device-only… protection" |
+| versions compared as strings | "1.9.0 below 1.10.0" |
+| reset email path not rewritten | "routes the API's reset email to the app's screen" |
+
+**Gates.** `tsc`, `expo lint` and Jest are clean, and the app repo's CI
+runs all three plus `expo-doctor`. Locally, `expo-doctor` passed 19 of 20
+checks. The twentieth needs Expo's API, which this machine could not
+reach.
+
+**Run in the iPhone Simulator** (iPhone 18 Pro, iOS 27.2) as a Release
+build against production:
+
+- **Sign-in screen.** Matches the mockup: the wordmark centred, the form
+  in the `sign_in` window, the windows drifting behind.
+- **Validation.** An empty submit shows "Enter the email address you
+  signed up with."
+- **Sign-up.** Opens and returns.
+- **Reset link.** `analytiq://reset-password.html?token=…&email=…` was
+  rewritten and opened the reset screen with the email shown.
+- **Sign-in link.** `analytiq://signin-link?token=<made up>` reached
+  production, which answered "That sign-in link is not valid.", shown in
+  the window.
+- **Fixed from the Simulator.** The reset screen had no way back to
+  sign-in.
+
+**Signed-in screens.** Adam signed in himself. After a rebuild the
+session came back from the Keychain, and Home ("You're signed in,
+Adam."), Scan and Settings (name, email, version) rendered correctly.
+Sign-out was left alone; its logic is covered by the session tests.
+
+### Same day — a dropped connection is retried once
+
+Adam's second sign-in failed with "Can't reach AnalytIQ" while the server
+was healthy. The Simulator's network log showed what happened:
+- iOS reused an HTTP/3 connection that had died during about 70 s idle,
+  with a VPN up.
+- The request failed at once with `NSURLErrorNetworkConnectionLost`
+  (-1005).
+- iOS does not retry a POST itself.
+
+The client now retries once, but only where repeating is harmless: every
+GET, sign-in and the session refresh. Sign-up, magic-link requests, using
+a single-use link and password resets are never repeated. They could
+create a duplicate, send two emails or spend the link.
+
+**Tests: 37 pass (11 new).** Each was broken on purpose and watched fail:
+- no retry at all
+- every POST retried
+- sign-in not retried
+- refresh not retried
+- three tries instead of two
+
+**Found: production does not offer email-link sign-in.**
+`/api/auth/signin-methods` answers `{"magic_link": false}`, so the app
+(and the PWA) shows only the password form. That means either
+`FEATURE_EMAIL_NOTIFICATIONS` is off on Render or `RESEND_API_KEY` is
+missing. It interacts with the `.org` sender problem in `CLAUDE.md`:
+turning it on needs a sender on a domain Adam keeps.
+
+**What it took to build on this Mac.** CocoaPods was not installed and
+there is no Homebrew. The system Ruby is 2.6, too old for current
+CocoaPods. It now runs from user gems: CocoaPods 1.15.2 with ffi 1.16.3,
+activesupport 6.1.7.10 and concurrent-ruby 1.3.4 pinned, plus
+`LANG=en_US.UTF-8` and `~/.gem/ruby/2.6.0/bin` on `PATH`.
+`expo run:ios` then mistook the Simulator for a real iPhone and asked for
+signing certificates. Building the generated `ios/AnalytIQ.xcworkspace`
+directly worked. EAS cloud builds avoid all of this once Adam has an
+Expo account.
+
+## 2026-11-27 — Background jobs were broken in production (D-060)
+
+Found by N3's first real scan from the native app, in the Simulator,
+against production:
+- the upload steps succeeded: create 201, signed URL 200, storage PUT 200,
+  register 201;
+- starting to read returned **500**.
+
+The Render log at that second showed:
+
+> `A rediss:// URL must have parameter ssl_cert_reqs …`
+
+The Redis URL is TLS, and Celery refused it. Every background job was
+failing, for the PWA and the professor platform as well. The Render
+project also has no worker service at all.
+
+| File | Change |
+|---|---|
+| `workers/celery_app.py` | `redis_tls_options()`: verified TLS (`CERT_REQUIRED`) for `rediss://` URLs, on broker and backend |
+| `blueprints/student.py` | `_dispatch()`: a failed hand-off marks the job failed, restores the source's status, and returns 503 with a plain message. `_job_in_flight()`: a job `queued` over 15 min is written off so a retry can start. Applied to extract, generate and solve |
+| tests | `tests/unit/test_job_dispatch.py` (9), `tests/integration/test_job_in_flight.py` (3), and three existing tests updated for the new in-flight row |
+
+**Broken on purpose, each watched fail:**
+
+| Broken | Failed |
+|---|---|
+| TLS settings removed (the production bug) | `test_celery_accepts_a_rediss_url` (reproduces the exact ValueError), `test_a_rediss_url_gets_verified_tls` |
+| hand-off exception not caught | the three 503 tests |
+| source status not restored | the three 503 tests |
+| lost job still joined | unit and integration write-off tests |
+| running jobs written off too | `test_a_long_running_job_is_left_alone`, `…actually_running_is_joined` |
+
+**Tests: 1804 passed, 13 skipped, 0 failed** on Python 3.11 against a
+fresh Postgres 14 (CI's pair, in Docker). flake8 and black (23.12.1) are
+clean. mypy is unchanged at 39.
+
+**Needs Adam, on Render.** Create the background worker: New →
+Background Worker, this repo, `main`, with the start command from
+`render.yaml` and the same environment as the web service. Until it
+exists, jobs are queued correctly but nothing runs them.
+
+## 2026-11-27 — N3 part 3 (server): "Ask about this card" (D-058)
+
+| File | What it is |
+|---|---|
+| `blueprints/student.py` | `POST /cards/<id>/ask`; `source_title` and `source_page_id` on `/review/queue` |
+| `services/student/ask.py` | input cleaning; the citation built from the page text, never taken from the model |
+| `services/student/provider.py`, `prompts/ask_card.v1.md` | the call and its versioned prompt |
+| `services/student/usage.py`, `config.py` | `questions_asked` counter and a daily cap of 30, failing closed |
+| `migrations/025_student_questions.sql`, `docs/DATABASE_SCHEMA.md` | the counter column; the schema doc regenerated from a fresh database (one line changed) |
+
+**Broken on purpose, each watched fail:**
+
+| Broken | Failed |
+|---|---|
+| model's quote trusted | "not on the page is dropped", "too short" |
+| model's spelling shown | "uses the page's spelling" |
+| no daily limit | the 429 test and the count test |
+| a failed answer counted | "model failure is 503 and costs nothing" |
+| counter not incremented | unit count test and the real-database test |
+| limit off by one | unit 429 and the real-database limit test |
+| queue fields missing | "says which source and page" |
+
+**Tests: 1810 passed, 13 skipped** on Python 3.11 against Postgres 14
+(Docker), with 18 new: 13 unit, 2 integration on real Postgres under
+RLS, 1 queue test, and 2 existing tests updated. flake8 and black are
+clean. mypy is unchanged at 39.
+
+Not yet tried against production. It needs cards, cards need scanning,
+and scanning needs #74 and the Render worker.
+
+## 2026-11-27 — N3 in the app: home, review, scan, ask
+
+In adam-elharouchi/AnalytIQ-App, three stacked branches: `claude/n3-review`,
+then `claude/n3-scan`, then `claude/n3-ask`.
+
+- **Home and Review.**
+  - The `due_today` window and recent scans.
+  - The card window titled with its source and page, with ratings
+    showing each next interval. "Again" comes back in the same session.
+  - The due queue is kept in SQLite. Ratings made offline replay oldest
+    first, and a definitely-refused rating no longer blocks the rest
+    (D-059).
+- **Scan.**
+  - Camera or photo library, up to 50 pages. Photos are resized once to
+    a 2000px long edge.
+  - Upload goes straight to storage and each page is registered with the
+    SHA-256 of the exact bytes sent.
+  - A check screen shows each page beside its text and saves unsaved
+    corrections before Make cards. It ends on "N cards ready".
+- **Ask.** The chat under the ratings, with the server-verified citation
+  or a "not from your page" label (D-058).
+
+**Found in the Simulator and fixed:**
+- **Photo access.** The app asked for full photo-library access, which
+  the system picker never needs. A "Don't Allow" blocked adding photos
+  entirely.
+- **Daily-limit messages.** Every 429 showed "Too many tries", hiding the
+  daily-limit messages (questions, scan pages) the server writes for
+  students.
+
+**Found in production:** background jobs were failing (D-060, PR #74),
+and the Render worker service does not exist.
+
+**Tests: 88 pass.** Every protection was broken on purpose. Two gaps came
+out of that, the client retrying Ask and the client retrying reviews, and
+both now have tests.
+
+**Not yet seen on a device:** the review screen with real cards, and the
+Ask chat. Both need a scan to finish, which needs #74 deployed and the
+worker running.
+
+## 2026-11-27 — The worker, and the pin it needed (D-061)
+
+Merged #74 (job queue), #75 (Ask) and AnalytIQ-App#2 (N3). Production ran
+migration 025 at 22:52 UTC.
+
+**Created `analytiq-worker` on Render** for Adam: a background worker on
+`main`, Production environment, $7/month (0.5 CPU, 512 MB). It runs the
+start command from `render.yaml`. Adam pasted the web service's
+environment himself; Claude does not enter secrets.
+
+**It crashed on start:** kombu 5.7 against redis-py 5.0.1 (D-061). Fixed
+by pinning `kombu==5.3.4`. A real worker then connected to Redis,
+reported ready and answered a ping, in Docker.
+
+**Tests: 1824 passed, 13 skipped** (Python 3.11 + Postgres 14). The new
+dependency test fails with kombu 5.7 installed and fails with the pin
+removed. flake8 and black are clean.
+
+## 2026-11-27 — The first full run on production, and what it found
+
+With the worker running (D-061), Adam's new Gemini key in place and credit
+on its project, the native app ran the whole loop against production in
+the Simulator:
+- **Try again** on a failed scan started a new job, and the worker read
+  the page in about 15 s;
+- the check screen showed the photo beside accurate text;
+- **Make cards** produced 6 items, with 1 dropped by grounding;
+- **Review** showed the card window, the slide quote, **See the page**
+  and real FSRS intervals;
+- the rating was saved;
+- **Ask** answered and its citation was verified against page 1.
+
+Getting there exposed two production problems outside the code:
+- **The Gemini key was disabled by Google as leaked** (403). Adam
+  replaced it.
+- **The key's project had no prepaid credit** (402). Adam added credit.
+
+**Three bugs, all fixed:**
+1. **A false "No cards yet" right after Make cards.** It was a read-order
+   race in the deck route, fixed here (D-062) with a real-Postgres test
+   that reproduces it. The app also has a safety net (AnalytIQ-App,
+   branch `claude/fix-n3-bugs`): when a job says it made cards that the
+   deck doesn't show yet, the app waits up to three more polls before
+   saying none were made.
+2. **Home looked stale after coming back to it** (app). Switching tabs
+   did reload it; there were two other causes. First, a slow earlier
+   answer could land after a fresh one and put old numbers back, so the
+   newest request now wins. Second, Home never updated while a scan was
+   still being read or made into cards. It now checks every 4 s while
+   that is true and Home is on screen.
+3. **The keyboard covered the Ask box** (app). The review screen now
+   shrinks above the keyboard and scrolls to the box when the keyboard
+   opens and when an answer arrives. Checked in a Release build on the
+   iOS Simulator with the on-screen keyboard. Android is untested.
+
+App tests: 95 pass. Each fix was broken on purpose and its test failed.
+
+**Still to do:** maths shows as raw LaTeX in cards, answers and the check
+screen; and failed jobs show the model's raw error to the student.
+
+**Tests: 1825 passed, 13 skipped.** flake8 and black are clean.
