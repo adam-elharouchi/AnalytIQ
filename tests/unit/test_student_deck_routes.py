@@ -105,6 +105,7 @@ class TestDeck:
                 ],
                 "done",
                 None,
+                False,
             ),
         ]
         cursor.fetchall.side_effect = [
@@ -152,6 +153,7 @@ class TestDeck:
                 [{"kind": "card", "reason": "quote_not_in_source", "quote": "x", "detail": "y"}],
                 "done",
                 None,
+                False,
             ),
         ]
         cursor.fetchall.side_effect = [[], []]

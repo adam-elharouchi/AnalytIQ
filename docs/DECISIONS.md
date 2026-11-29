@@ -1962,3 +1962,40 @@ problem upload, and the problem screen against a fake API. The screen tests
 cover the engine's answer over the AI's, retrying a failed solve, and
 unchecked steps. Seven rules were broken on purpose in turn, and each one
 failed its test.
+
+## D-067 — A job that never started says so, and the app offers Try again
+
+**Context.** Four production scans uploaded during the queue outage (D-060)
+stayed at "Reading…" for good. All four jobs were still `queued` from
+2026-11-27, with no page read: they never reached a worker. The server
+already heals this. A retry writes off a job queued for more than
+`JOB_LOST_AFTER_MINUTES` (15) and starts a new one. But nothing told the
+app, so the check screen showed "Reading 0 of 2" and never offered the
+retry.
+
+**Decision.** The three status routes, `/sources/<id>/status`, `/deck`
+(its `generation`) and `/solve/status`, report `stalled: true` for a job
+that is still `queued` past the same 15 minutes. One SQL fragment,
+`_STALLED_SQL`, serves all three, so they can't disagree with
+`_job_in_flight` about what "lost" means. A `running` job is never stalled,
+because a worker has it.
+
+The app treats a stalled job as a stopped one, with its own sentence
+("Reading never started — it got stuck on our side. Your photos are safe;
+try again.") and the Try again button each screen already has. Try again
+goes through the existing retry, which writes the old job off.
+
+The field is additive. An older app ignores it, and the app treats a
+missing field as not stalled.
+
+*Alternative considered:* the app gives up after N polls with no progress.
+That needs no server change, but it can't tell a lost job from a long queue,
+and a student opening one of the four old scans would wait a minute to see
+a button the server could offer at once.
+
+**Tested.** Server: real Postgres 14 integration tests show the routes'
+SQL calling a job stalled only when it is queued and old. A running job and
+a fresh one are not. Three breaks each failed a test: calling running jobs
+stalled, ignoring the age, and the deck never reporting it. App: reading,
+card-making, the deck and solve each offer Try again on `stalled`, and
+removing each check failed its test.

@@ -103,7 +103,7 @@ class TestExtractionStatus:
         cursor.fetchone.side_effect = [
             ("extracting",),
             (4, 10),
-            ("job-1", "running", None, "gemini", "flash", 100, 50),
+            ("job-1", "running", None, "gemini", "flash", 100, 50, False),
         ]
         body = client.get("/api/v1/student/sources/s-1/status", headers=AUTH).get_json()
         assert body["pages_extracted"] == 4 and body["pages_total"] == 10
@@ -113,7 +113,7 @@ class TestExtractionStatus:
         cursor.fetchone.side_effect = [
             ("failed",),
             (0, 3),
-            ("job-1", "failed", "Couldn't read page 2: it is blank.", None, None, None, None),
+            ("job-1", "failed", "Couldn't read page 2: it is blank.", None, None, None, None, False),
         ]
         body = client.get("/api/v1/student/sources/s-1/status", headers=AUTH).get_json()
         assert body["source_status"] == "failed"
@@ -130,7 +130,7 @@ class TestExtractionStatus:
         cursor.fetchone.side_effect = [
             ("failed",),
             (0, 3),
-            ("job-1", "failed", raw, None, None, None, None),
+            ("job-1", "failed", raw, None, None, None, None, False),
         ]
         body = client.get("/api/v1/student/sources/s-1/status", headers=AUTH).get_json()
         assert body["job"]["error"] == job_errors.SERVICE_DOWN
@@ -139,7 +139,7 @@ class TestExtractionStatus:
         cursor.fetchone.side_effect = [
             ("extracting",),
             (0, 3),
-            ("job-1", "queued", "Retrying: Gemini returned 503", None, None, None, None),
+            ("job-1", "queued", "Retrying: Gemini returned 503", None, None, None, None, False),
         ]
         body = client.get("/api/v1/student/sources/s-1/status", headers=AUTH).get_json()
         assert body["job"]["error"] is None
