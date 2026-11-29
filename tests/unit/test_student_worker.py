@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import config
-from services.student import provider, usage
+from services.student import job_errors, provider, usage
 from workers import student_tasks
 
 
@@ -178,7 +178,47 @@ class TestExtractJob:
         assert "'failed'" in statements
         assert "extracting" not in statements.split("'failed'")[-1]
 
-    def test_an_unexpected_error_is_recorded_not_swallowed(self, db, cursor):
+    def test_a_provider_outage_stores_a_sentence_for_the_student_not_the_vendor_error(
+        self, db, cursor
+    ):
+        """D-063: production stored "...returned 402: Your prepayment credits
+        are depleted" and the phone showed it."""
+        cursor.fetchone.return_value = ("pdf", 1)
+        cursor.fetchall.return_value = [("p-1", 1, "path.pdf", None, None)]
+        raw = "Every model failed (tried: gemini-2.5-flash). Last error: returned 402: credits depleted"
+
+        task = student_tasks.extract_source
+        with patch("core.storage.download_student_file", return_value=b"%PDF-"), patch(
+            "services.student.extract.extract_pdf_source",
+            side_effect=provider.ProviderUnavailable(raw),
+        ), patch.object(
+            task, "retry", side_effect=RuntimeError("retry budget spent")
+        ), patch.object(
+            type(task.request), "retries", 99, create=True
+        ):
+            task.run("stu-1", "s-1", "job-1")
+
+        statements = _statements(cursor)
+        assert job_errors.SERVICE_DOWN in statements
+        assert "402" not in statements and "gemini" not in statements.lower()
+
+    def test_a_provider_hiccup_being_retried_does_not_store_the_vendor_error(self, db, cursor):
+        cursor.fetchone.return_value = ("pdf", 1)
+        cursor.fetchall.return_value = [("p-1", 1, "path.pdf", None, None)]
+
+        task = student_tasks.extract_source
+        with patch("core.storage.download_student_file", return_value=b"%PDF-"), patch(
+            "services.student.extract.extract_pdf_source",
+            side_effect=provider.ProviderUnavailable("Gemini returned 403: key leaked"),
+        ), patch.object(task, "retry", side_effect=RuntimeError("retrying")), patch.object(
+            type(task.request), "retries", 0, create=True
+        ):
+            with pytest.raises(RuntimeError):
+                task.run("stu-1", "s-1", "job-1")
+
+        assert "403" not in _statements(cursor)
+
+    def test_an_unexpected_error_is_recorded_not_swallowed(self, db, cursor, caplog):
         cursor.fetchone.return_value = ("pdf", 1)
         cursor.fetchall.return_value = [("p-1", 1, "path.pdf", None, None)]
         with patch(
@@ -186,7 +226,10 @@ class TestExtractJob:
         ):
             result = student_tasks.extract_source.run("stu-1", "s-1", "job-1")
         assert result["ok"] is False
-        assert "storage exploded" in _statements(cursor)
+        # The student gets a sentence; we get the detail, in the log.
+        assert job_errors.SOMETHING_WRONG in _statements(cursor)
+        assert "storage exploded" not in _statements(cursor)
+        assert "storage exploded" in caplog.text
 
     def test_an_unreadable_pdf_fails_the_source_cleanly(self, db, cursor):
         cursor.fetchone.return_value = ("pdf", 1)

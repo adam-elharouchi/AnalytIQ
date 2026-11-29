@@ -22,7 +22,7 @@ from celery import shared_task
 
 import config
 from core.student_db import SOURCE_STATUSES, student_cursor
-from services.student import extract, provider, usage
+from services.student import extract, job_errors, provider, usage
 
 logger = logging.getLogger(__name__)
 
@@ -277,17 +277,19 @@ def extract_source(self, user_id, source_id, job_id):
         logger.error("Extraction unavailable for source %s: %s", source_id, exc)
         if self.request.retries < self.max_retries:
             with student_cursor(user_id) as cur:
-                _set_job(cur, job_id, status="queued", error=f"Retrying: {exc}")
+                _set_job(cur, job_id, status="queued", error="Retrying")
             raise self.retry(exc=exc, countdown=30 * (self.request.retries + 1))
         with student_cursor(user_id) as cur:
-            _set_job(cur, job_id, status="failed", error=str(exc), finished_at="NOW")
+            _set_job(cur, job_id, status="failed", error=job_errors.SERVICE_DOWN, finished_at="NOW")
             _set_source_status(cur, source_id, "failed")
         return {"ok": False, "error": "provider unavailable"}
 
     except Exception as exc:
         logger.error("Extraction failed for source %s", source_id, exc_info=True)
         with student_cursor(user_id) as cur:
-            _set_job(cur, job_id, status="failed", error=str(exc)[:500], finished_at="NOW")
+            _set_job(
+                cur, job_id, status="failed", error=job_errors.SOMETHING_WRONG, finished_at="NOW"
+            )
             _set_source_status(cur, source_id, "failed")
         return {"ok": False, "error": str(exc)[:200]}
 
@@ -534,7 +536,9 @@ def generate_source(self, user_id, source_id, job_id, regenerate=False):
     except Exception as exc:
         logger.error("Generation crashed for source %s", source_id, exc_info=True)
         with student_cursor(user_id) as cur:
-            _set_job(cur, job_id, status="failed", error=str(exc)[:500], finished_at="NOW")
+            _set_job(
+                cur, job_id, status="failed", error=job_errors.SOMETHING_WRONG, finished_at="NOW"
+            )
             _set_source_status(cur, source_id, "failed")
         return {"ok": False, "error": str(exc)[:200]}
 
@@ -543,7 +547,7 @@ def generate_source(self, user_id, source_id, job_id, regenerate=False):
     if result.chunks_done == 0 and result.chunks_failed > 0:
         if self.request.retries < self.max_retries:
             with student_cursor(user_id) as cur:
-                _set_job(cur, job_id, status="queued", error="Retrying: every chunk failed")
+                _set_job(cur, job_id, status="queued", error="Retrying")
             raise self.retry(countdown=30 * (self.request.retries + 1))
         with student_cursor(user_id) as cur:
             _set_job(
@@ -717,16 +721,18 @@ def solve_problem(self, user_id, source_id, job_id):
         logger.error("Solve unavailable for source %s: %s", source_id, exc)
         if self.request.retries < self.max_retries:
             with student_cursor(user_id) as cur:
-                _set_job(cur, job_id, status="queued", error=f"Retrying: {exc}")
+                _set_job(cur, job_id, status="queued", error="Retrying")
             raise self.retry(exc=exc, countdown=30 * (self.request.retries + 1))
         with student_cursor(user_id) as cur:
-            _set_job(cur, job_id, status="failed", error=str(exc), finished_at="NOW")
+            _set_job(cur, job_id, status="failed", error=job_errors.SERVICE_DOWN, finished_at="NOW")
         return {"ok": False, "error": "provider unavailable"}
 
     except Exception as exc:
         logger.error("Solve failed for source %s", source_id, exc_info=True)
         with student_cursor(user_id) as cur:
-            _set_job(cur, job_id, status="failed", error=str(exc)[:500], finished_at="NOW")
+            _set_job(
+                cur, job_id, status="failed", error=job_errors.SOMETHING_WRONG, finished_at="NOW"
+            )
         return {"ok": False, "error": str(exc)[:200]}
 
     # The model declined. That is an answer, not an error: a blurry photo does

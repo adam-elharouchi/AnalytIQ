@@ -1606,7 +1606,14 @@ Getting there exposed two production problems outside the code:
 
 App tests: 95 pass. Each fix was broken on purpose and its test failed.
 
-**Still to do:** maths shows as raw LaTeX in cards, answers and the check
-screen; and failed jobs show the model's raw error to the student.
+**Then the two left over (D-063):**
+- **Failed jobs no longer show the vendor's error.** The worker stores a
+  sentence ("AnalytIQ's reading service isn't answering right now. Your
+  pages are safe; try again in a few minutes.") and logs the detail. Every
+  route filters what it returns, so the three old production rows that held
+  Gemini's 402 and 403 messages now read the same sentence too.
+- **Maths reads as maths** in cards, slide quotes and Ask, converted in the
+  app: `f′(x) · g′(x)`, not `$f'(x) \cdot g'(x)$`. The stored text is
+  unchanged, so quote checks still run on the original.
 
 **Tests: 1825 passed, 13 skipped.** flake8 and black are clean.

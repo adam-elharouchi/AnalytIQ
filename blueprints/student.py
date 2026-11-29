@@ -35,7 +35,7 @@ from core import storage
 from core.auth import create_media_token, require_auth, verify_media_token
 from core.extensions import csrf_exempt, rate_limit
 from core.student_db import student_cursor
-from services.student import grading, scheduling, usage
+from services.student import grading, job_errors, scheduling, usage
 
 logger = logging.getLogger(__name__)
 bp = Blueprint("student", __name__)
@@ -688,7 +688,7 @@ def extraction_status(source_id):
                     {
                         "id": job[0],
                         "status": job[1],
-                        "error": job[2],
+                        "error": job_errors.for_student(job[2], job[1]),
                         "provider": job[3],
                         "model": job[4],
                         "tokens_in": job[5],
@@ -901,7 +901,7 @@ def get_deck(source_id):
                         "items_rejected": job[1],
                         "rejected_samples": job[2] or [],
                         "status": job[3],
-                        "error": job[4],
+                        "error": job_errors.for_student(job[4], job[3]),
                     }
                     if job
                     else None
@@ -1815,7 +1815,7 @@ def solve_status(source_id):
     return jsonify(
         {
             "status": (job[0] if job else "none"),
-            "error": (job[1] if job else None),
+            "error": (job_errors.for_student(job[1], job[0]) if job else None),
             "solution_id": (solution[0] if solution else None),
             "verified": (bool(solution[1]) if solution else None),
             "steps_verified": (solution[2] if solution else None),
