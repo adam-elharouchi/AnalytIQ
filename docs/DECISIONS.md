@@ -1840,3 +1840,125 @@ the answer and citation are converted but history is not. Breaking each of
 those failed a test. Seen on the iOS Simulator; the first run showed iOS
 breaking the line between `g′` and `(x)`, fixed with a word joiner after
 primes.
+
+## D-064 — N4 part 1: Decks list and deck screen
+
+**Context.** N4 replaces the app's two "Coming soon" tabs. Part 1 is Decks.
+It is the website's sources and deck screens, built on routes that already
+exist (`GET /sources`, `GET /sources/<id>/deck`, `PUT`/`DELETE /cards/<id>`).
+The server is unchanged.
+
+**Decisions.**
+1. **A tap goes where the scan can move forward.** A scan with items in it,
+   or one whose cards are being made, opens its deck. A scan still being
+   read, or whose reading failed, opens the check screen, which waits for it
+   or tries again. The website opened a deck with a "Make cards" button
+   there, and that button could only return 409. A photographed problem
+   opens Solve.
+2. **Students can edit, set aside and delete cards.** "Set aside" is the
+   API's `suspended`, renamed for students. Delete asks for confirmation
+   first. An edit sends only the side that changed, so the other side keeps
+   its text exactly. Editing shows the stored text, not the maths display
+   (as on the check screen, D-063), so saving never rewrites LaTeX into
+   Unicode.
+3. **The deck does not show question answers.** It shows the question and
+   where it came from. The answer belongs to Practice, after the student has
+   tried (part 2).
+4. **"Start review" is the normal review queue, not just this deck.** The
+   queue route filters by course but not by source, and a new card is due
+   straight away, so a fresh deck's cards are at the front of the normal
+   queue anyway. A review of one deck only needs `source_id` on
+   `/review/queue`. That is left until a student asks for it.
+5. **Deleting a whole scan is left out.** It removes the photos for good.
+   The route exists; the button can come later if it is wanted.
+6. **The list stops checking on a scan stuck for over 30 minutes.** The
+   first Simulator run showed four production scans still "Reading…" from
+   the queue outage (D-060). Polling for those would have run every 4 s for
+   as long as the tab was open. They still show "Reading…". Healing them is
+   a check-screen job: the server already lets a lost job be retried, but
+   the check screen only offers Try again once reading has *failed*, not
+   when it has stalled.
+
+**Tested.** App: the routing rules, the line under each scan, the deck's
+states, and the deck screen against a fake API (edit, set aside, delete
+after confirming, wait while cards are written, maths). Each rule was broken
+on purpose in turn, and its test failed.
+
+## D-065 — N4 part 2: Practice, and answers to mark on Home
+
+**Context.** Practice is the website's practice screen, built on routes that
+already exist: `GET /practice?source_id=`, `POST /exercises/<id>/attempt`,
+`GET /attempts/unmarked`, `POST /attempts/<id>/mark`. The server marks every
+answer. Multiple choice and numbers are decided in code. A short answer earns
+a point only where quoted evidence appears in the student's own words
+(phase 4c). The server is unchanged.
+
+**Decisions.**
+1. **The right answer is shown after answering.** Adam agreed to this when
+   the N4 plan was approved. The website never showed it, though the server
+   sends it once an answer is in. For multiple choice the right option turns
+   green and a wrong pick red. For numbers and short answers it appears under
+   the mark. It is not shown when the student was right, and it can't be
+   shown for an answer saved unmarked, because the server withholds it.
+2. **A saved, unmarked answer is never shown as wrong.** When the daily
+   marking limit is reached, or the model is down, the server saves the
+   answer unmarked and still returns 200. The app says "Saved, not marked
+   yet", adds the server's reason, and says where the answer went: Home,
+   under "Answers to mark". The website showed only the reason, in a small
+   grey note.
+3. **Answers to mark live on Home**, one "Mark it now" button each, one at
+   a time. Each is a paid AI call against the daily limit, so the client
+   never retries an answer or a marking automatically. A refusal shows the
+   limit's own sentence.
+4. **The score counts partial marks and leaves unmarked answers out.**
+   "1.5 of 2", plus how many are waiting to be marked. The website counted an
+   unmarked answer as zero in the total.
+5. **The deck screen gains "Practise N questions"**, only when the deck has
+   questions.
+
+**Tested.** App: the marking words, where an unmarked answer goes, when the
+right answer is shown, the totals, and the practice screen against a fake
+API. That includes a send that fails, which keeps the student's answer on
+screen. Each rule was broken on purpose in turn, and its test failed.
+
+## D-066 — N4 part 3: Solve
+
+**Context.** Solve is the website's solve screen. The routes already exist:
+`POST /sources` with `mode='problem'`, upload and register one photo, then
+`POST /sources/<id>/solve`, `GET .../solve/status`, `GET /solutions/<id>`
+and `GET /solutions`. The model proposes the steps and SymPy computes every
+result (phase 4b). The server is unchanged.
+
+**Decisions.**
+1. **The answer shown is the engine's.** The large "Computed answer" is
+   `computed_answer`, the result of SymPy's evaluation. The model's
+   `ai_answer` appears only in one sentence when the two disagreed. That
+   sentence says what the AI claimed and that the computed answer is shown
+   instead. A step's result uses SymPy's own LaTeX, converted for display
+   (D-063).
+2. **How much was checked is said first.** The badge reads "Every step
+   checked", "Checked · AI corrected" or "Not fully checked", followed by
+   "N of M steps computed". An unchecked step says why. An unverified
+   solution is a finished solve, not a failure, and the screen treats it
+   that way.
+3. **One screen per problem, `problem/[sourceId]`.** It waits while the
+   problem is solved and then shows the solution. It is also where the
+   Decks list and "Earlier problems" open a problem, so a failed solve, or
+   one that never started, can be tried again from there. The website's
+   scan list linked to an empty Solve screen for every problem.
+4. **Waiting has an end.** The screen checks every 1.5 s for about two
+   minutes. After that it says the solve is taking longer than usual,
+   carries on without the screen, and offers "Check again". A job marked
+   done before its solution is visible keeps waiting, the same race as
+   D-062.
+5. **One photo, from the camera or the library.** It uses the system camera
+   (`expo-image-picker`), not the multi-page scan camera. The Scan upload
+   code is reused with `mode: 'problem'`. That sends a problem source and
+   ends with `/solve` instead of `/extract`, and it refuses a second photo
+   before anything is created.
+
+**Tested.** App: the waiting states, the badge, the maths display, the
+problem upload, and the problem screen against a fake API. The screen tests
+cover the engine's answer over the AI's, retrying a failed solve, and
+unchecked steps. Seven rules were broken on purpose in turn, and each one
+failed its test.
