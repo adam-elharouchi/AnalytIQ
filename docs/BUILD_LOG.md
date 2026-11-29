@@ -1744,3 +1744,29 @@ Eleven breaks, three server and eight app, each failed a test. Seen on the
 Simulator: the permission prompt, the Settings controls, and a delivered
 notification opening Review. Not yet seen: a reminder planned from
 production data, which needs the route deployed. Android is untested.
+
+## 2026-11-29 — N6, the app side of submission (D-070)
+
+**Delete account.** Settings now has Delete account, Apple's hard
+requirement. Its own screen lists everything that goes and asks for the
+password. Only after the server confirms does the app wipe the phone and
+sign out. A refusal says plainly that nothing was deleted.
+
+**Also added:**
+- Privacy Policy and Terms links in Settings.
+- A privacy manifest that matches what the app sends: email, name, page
+  photos and study content, with no tracking.
+- Automatic build numbers on EAS.
+- A script that creates the reviewer account with a sample deck and no AI
+  cost.
+
+`docs/APP_STORE.md` holds everything Adam pastes into App Store Connect and
+Play Console, the reviewer notes, and a draft privacy-policy section for
+the student app.
+
+Server: 1847 passed, 13 skipped. flake8 and black are clean. App: 219 pass.
+Seven breaks, two server and five app, each failed a test. The integration
+tests for the reviewer account now delete what they create, because
+leftover cards had changed an analytics test's platform-wide totals.
+Simulator: the new Settings rows and the delete screen. Deletion itself was
+not pressed on Adam's account.

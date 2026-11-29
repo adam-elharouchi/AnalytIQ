@@ -2089,3 +2089,63 @@ iOS chooses, if at all, so it is not relied on.
   and tapping it opened Review.
 - Not yet seen: a reminder scheduled from production data. That needs the
   forecast route deployed.
+
+## D-070 — N6: account deletion in the app, an honest privacy manifest, a reviewer account with no AI cost
+
+**Context.** Apple rejects an app that lets people create an account but
+not delete it from inside the app. It checks that the privacy answers match
+what the app does, and it needs a working login to review with. The server
+already deletes an account completely (D-049, D-050). The app had no way to
+reach that.
+
+**Decisions.**
+1. **Delete account has its own screen** (Settings → Delete account), so it
+   is never one stray tap away. The screen lists what goes and asks for the
+   password; a sign-in under 10 minutes old may stand in for it (D-049). It
+   confirms once more, then calls `DELETE /api/users/delete`, which is never
+   retried automatically. Only after the server says yes does the app wipe
+   the phone (review queue, waiting reviews, saved decks, reminders) and
+   sign out. A refusal (wrong password: 403; no password and an old
+   sign-in: 400; files couldn't be removed: 503) leaves everything as it
+   was and says "Nothing was deleted." Every student account has a password,
+   because sign-up requires one, so the field is always shown.
+2. **Sign-out and deletion share one "wipe this phone" step.** Each part runs
+   even if another fails, because a half-wiped phone is the outcome to avoid.
+3. **A danger button style** (red outline) for the one action that can't be
+   undone, so it doesn't look like every other blue "go ahead".
+4. **Privacy Policy and Terms links in Settings.** Apple wants the policy
+   reachable in the app.
+5. **The privacy manifest declares what leaves the phone:** email, name, page
+   photos and other user content, linked to the account, for app
+   functionality only, and no tracking. It is set in `app.json`
+   (`ios.privacyManifests`) so Expo regenerates it identically on every
+   build.
+6. **EAS numbers the builds** (`appVersionSource: remote`,
+   `autoIncrement`), so a rejected build is never re-sent with the same
+   number.
+7. **The reviewer account is created by a script, not by hand.**
+   `services/student/review_account.py` creates a password account with one
+   ready deck built from fixed text, so a review spends no AI calls and sees
+   the same content every time. It refuses an existing email; it must never
+   be able to touch a real student. The password comes from the
+   environment.
+8. **The submission pack** (`docs/APP_STORE.md`) drafts the listing, Apple's
+   privacy answers, Google's data safety form, the reviewer notes, and a
+   privacy-policy section for the student app. Nothing in it is published.
+   The privacy text needs Adam's sign-off, and what only he can check is
+   marked CONFIRM: whether Sentry is on, and whether the Gemini key is on a
+   paid project, which doesn't use data for training.
+
+**Not done.** Store screenshots. They should show the reviewer account's
+sample deck, not a real student's scans, so they wait for that account to
+exist.
+
+**Tested.** App: deletion goes server first, then wipe, then sign-out; a
+refusal wipes nothing; the messages say nothing was deleted; the wipe
+finishes even when one part fails; the request is never retried. Breaking
+each of those failed a test. Server: the reviewer sees a ready deck with 4
+cards and 2 questions, an existing email is refused and left untouched, and
+every quote is really on the demo page. Removing the existence check, and
+changing a quote, each failed a test. Simulator: Settings shows About and
+Delete account; the delete screen shows the list, the password field and the
+red button. It was not pressed, since the only account signed in is Adam's.
