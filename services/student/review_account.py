@@ -54,7 +54,12 @@ EXERCISES = [
     {
         "type": "mcq",
         "prompt": "Which cash flows lose the most present value when the required rate of return rises?",
-        "options": ["The earliest ones", "The most distant ones", "All lose the same", "None of them"],
+        "options": [
+            "The earliest ones",
+            "The most distant ones",
+            "All lose the same",
+            "None of them",
+        ],
         "correct_answer": "The most distant ones",
         "tolerance": None,
         "explanation": "Each year's cash flow is divided by (1+r)^t, so a larger t magnifies the effect of a higher r.",
