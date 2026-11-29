@@ -1723,3 +1723,24 @@ list now carries `updated_at` and the app times from that.
 
 Server: 1841 passed, 13 skipped. flake8 and black are clean. App: 193 pass.
 Each side's fix was broken on purpose, and its test failed.
+
+## 2026-11-29 — N5: reminders, offline decks, sync (D-069)
+
+The app now reminds a student when cards are due, scheduled on the phone
+itself, so no Apple push credentials or server scheduler are needed. A new
+read-only route, `GET /review/forecast`, says how many cards will be due at
+each of the next 7 reminder times. The app sets one notification per day
+that has something due, re-plans it every time the app opens or a session
+ends, and opens Review when the notification is tapped. Reminders are
+offered once, after the first real review session, and can be changed in
+Settings: on or off, and one of four times of day.
+
+The Decks list and each deck are saved on the phone and shown, marked
+offline, when there is no connection. Coming back to the app sends any
+offline reviews, then re-plans the reminders.
+
+Server: 1844 passed, 13 skipped. flake8 and black are clean. App: 214 pass.
+Eleven breaks, three server and eight app, each failed a test. Seen on the
+Simulator: the permission prompt, the Settings controls, and a delivered
+notification opening Review. Not yet seen: a reminder planned from
+production data, which needs the route deployed. Android is untested.

@@ -2021,3 +2021,71 @@ test_sources_list.py`, the list's first test of any kind) runs the real SQL.
 A scan created two days ago and retried now reports the retry time. Sending
 `created_at` in its place failed the test. App: an old scan retried a minute
 ago keeps the list checking, and timing from creation failed that test.
+
+## D-069 — N5: reminders are scheduled on the phone; offline is saved copies plus syncing when the app comes back
+
+**Context.** N5 in `docs/NATIVE_APP_PLAN.md` is "push notifications for due
+cards" plus offline storage and sync. Three facts shaped it:
+- Production runs no scheduler. The worker starts without Celery beat, so
+  the two periodic tasks already defined never run.
+- iOS delivers server-sent push only through APNs, with credentials from an
+  Apple Developer account, which doesn't exist yet. It also can't be tested
+  properly on the Simulator.
+- Review already worked offline (D-041, D-059): the queue is saved on the phone
+  and ratings are queued for later.
+
+**Decision — reminders (Adam chose this, 2026-11-29).** The phone schedules
+its own local notifications with `expo-notifications`.
+1. The app asks `GET /review/forecast?at=<ISO>&at=<ISO>…` how many cards
+   will be due at each of its next 7 reminder times. The phone sends its
+   time zone with each instant, so the server never needs to know where the
+   student is. The count is the review queue's: active cards, never reviewed
+   or due by then.
+2. One notification per day that has something due, such as "12 cards are
+   due — about 4 minutes." Days with nothing due get none, and a reminder
+   whose time has passed is never set.
+3. The plan is recomputed on launch, whenever the app comes back to the
+   screen, after a review session, and when Settings change. If the forecast
+   can't be fetched (offline), the reminders already set are kept rather
+   than wiped.
+4. Permission is offered once, at the end of the first session with real
+   reviewing, not at launch. Declining is remembered. Settings has an
+   on/off switch and four times of day (default 18:00), and points to the
+   phone's settings if notifications were refused there.
+5. Tapping a reminder opens Review. Signing out cancels every reminder and
+   forgets the settings, so nothing about one student's cards fires for the
+   next person on that phone.
+
+*Alternative considered:* server push via Expo's push service to the
+`student_devices` table (D-054). It needs the Apple account, an always-on
+scheduler on Render, and a real device to test. It can be added on top
+later, for messages the phone can't know, such as "your deck is ready".
+
+**Decision — offline.** The Decks list and each deck are saved on the phone
+(SQLite, alongside the review queue) every time they load. With no
+connection the app shows the saved copy with the line "You're offline —
+showing what was saved on this phone." and stops re-checking it. A refusal
+from the server (a deleted deck) is never covered up with an old copy.
+Edits still need a connection and say so. Saved copies are cleared on
+sign-out.
+
+**Decision — sync.** On launch and whenever the app comes back from the
+background, the app sends reviews made offline and then re-plans reminders,
+in that order, so the counts include them. iOS background refresh runs when
+iOS chooses, if at all, so it is not relied on.
+
+**Tested.**
+- Server: real Postgres 14 integration tests show the forecast counts
+  matching the queue's rules, and a time in UTC+5 compared as the same
+  instant. Three breaks each failed a test: counting suspended cards,
+  dropping never-reviewed cards, and ignoring the time zone.
+- App: eight breaks each failed a test. These include a reminder set for a
+  time already past, a reminder on a day with nothing due, scheduling while
+  switched off, wiping reminders when offline, offering before any
+  reviewing, an old copy covering a refusal, re-planning before sending
+  offline reviews, and polling a saved list.
+- Simulator: the switch raised iOS's permission prompt, and the time choices
+  appeared once it was allowed. A delivered notification showed as a banner,
+  and tapping it opened Review.
+- Not yet seen: a reminder scheduled from production data. That needs the
+  forecast route deployed.
