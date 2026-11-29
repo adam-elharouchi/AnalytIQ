@@ -1708,3 +1708,18 @@ Seven breaks, three server and four app, each failed a test.
 Not yet seen on a phone: production only reports `stalled` once this is
 deployed. After that, opening any of the four scans should show Try again.
 Tapping it starts a real reading, which counts toward the daily page limit.
+
+## 2026-11-29 — The four stuck scans retried; the Decks list refreshes them (D-068)
+
+With D-067 deployed, all four scans stuck since the outage were retried from
+the app. Each old job was written off ("This job never started. It was
+retried."), a new one ran, and every page was read. One went on to make 11
+cards. Production now has no scan left in progress and no open job.
+
+The retries showed a bug in D-064 §6. The Decks list timed its 30-minute
+"still in progress" window from when a scan was created, so a retried old
+scan never refreshed and read "Making cards…" after the cards existed. The
+list now carries `updated_at` and the app times from that.
+
+Server: 1841 passed, 13 skipped. flake8 and black are clean. App: 193 pass.
+Each side's fix was broken on purpose, and its test failed.

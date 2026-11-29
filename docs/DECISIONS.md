@@ -1999,3 +1999,25 @@ a fresh one are not. Three breaks each failed a test: calling running jobs
 stalled, ignoring the age, and the deck never reporting it. App: reading,
 card-making, the deck and solve each offer Try again on `stalled`, and
 removing each check failed its test.
+
+## D-068 — The Decks list times "still in progress" from the last status change
+
+**Context.** D-064 §6 made the Decks list stop re-checking a scan that had
+been in progress for over 30 minutes, so that the four scans stuck since the
+outage would not poll forever. It timed that from `created_at`. Retrying
+those four scans (D-067) showed the flaw. A scan created on 2026-11-27 and
+retried today counted as long dead, so the list never refreshed it. Its row
+said "Making cards…" after the cards were made, and "Reading…" after the
+pages were read, until the student left the tab and came back.
+
+**Decision.** `GET /sources` also returns `updated_at`. Every status change
+stamps it: the extract, generate and solve routes when they start or restart
+a job, and the worker when it finishes or fails. The app times the 30
+minutes from `updated_at`, and falls back to `created_at` for an older
+server. A retried scan is live again from the moment it is retried.
+
+**Tested.** Server: a new integration test (`tests/integration/
+test_sources_list.py`, the list's first test of any kind) runs the real SQL.
+A scan created two days ago and retried now reports the retry time. Sending
+`created_at` in its place failed the test. App: an old scan retried a minute
+ago keeps the list checking, and timing from creation failed that test.

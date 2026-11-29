@@ -306,7 +306,8 @@ def list_sources():
                       (SELECT count(*) FROM student_exercises e
                         WHERE e.source_id = s.id AND e.status = 'active'),
                       (SELECT count(*) FROM student_solutions sol
-                        WHERE sol.source_id = s.id)
+                        WHERE sol.source_id = s.id),
+                      s.updated_at
                  FROM student_sources s
             LEFT JOIN student_courses c ON c.id = s.course_id
              ORDER BY s.created_at DESC
@@ -329,6 +330,10 @@ def list_sources():
                         "cards": int(r[9] or 0),
                         "exercises": int(r[10] or 0),
                         "solutions": int(r[11] or 0),
+                        # Additive: when the status last changed. A scan retried
+                        # today is live work even if it was created last week, so
+                        # the app times "still in progress" from this (D-068).
+                        "updated_at": r[12].isoformat() if r[12] else None,
                     }
                     for r in rows
                 ]
