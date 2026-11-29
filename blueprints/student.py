@@ -1099,6 +1099,67 @@ def review_queue():
     return jsonify({"cards": cards, "due_total": due_total}), 200
 
 
+#: The most reminder times one forecast answers: a fortnight of daily ones.
+MAX_FORECAST_TIMES = 14
+
+
+def _utc_naive(value):
+    """An ISO 8601 time from the app as naive UTC, the way due_at is stored."""
+    from datetime import datetime, timezone
+
+    parsed = datetime.fromisoformat(value.strip())
+    if parsed.tzinfo is None:
+        raise ValueError("a time zone is required")
+    return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+@bp.route(f"{API}/review/forecast", methods=["GET"])
+@require_auth
+def review_forecast():
+    """How many cards will be due at each of the given times (N5, D-069).
+
+    The app schedules its own reminders, on the phone, at the student's chosen
+    time of day. It sends those moments (``?at=<ISO>&at=<ISO>``, each with its
+    time zone) and gets back how many cards will be due by each one, counted
+    exactly as the review queue counts them: active, and either never reviewed
+    or due by then. The time zone stays on the phone; the server only compares
+    instants.
+    """
+    raw = request.args.getlist("at")
+    if not raw:
+        return _bad("at is required: one or more ISO 8601 times")
+    if len(raw) > MAX_FORECAST_TIMES:
+        return _bad(f"at most {MAX_FORECAST_TIMES} times")
+    try:
+        moments = [_utc_naive(v) for v in raw]
+    except ValueError:
+        return _bad("each at must be an ISO 8601 time with a time zone")
+
+    with student_cursor(commit=False) as cur:
+        cur.execute(
+            """SELECT m.at,
+                      (SELECT count(*) FROM student_cards c
+                         LEFT JOIN student_card_state s ON s.card_id = c.id
+                        WHERE c.status = 'active'
+                          AND (s.due_at IS NULL OR s.due_at <= m.at))
+                 FROM unnest(%s::timestamp[]) WITH ORDINALITY AS m(at, n)
+             ORDER BY m.n""",
+            (moments,),
+        )
+        rows = cur.fetchall()
+
+    return (
+        jsonify(
+            {
+                "forecast": [
+                    {"at": at, "due": int(due)} for at, due in zip(raw, (r[1] for r in rows))
+                ]
+            }
+        ),
+        200,
+    )
+
+
 @bp.route(f"{API}/cards/<card_id>/review", methods=["POST"])
 @csrf_exempt
 @require_auth
