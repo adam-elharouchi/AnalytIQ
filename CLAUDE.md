@@ -170,7 +170,7 @@ accepts any SQL).
 
 ## Where the written record is
 
-- **`docs/DECISIONS.md`** — D-001 … D-073. Every non-obvious choice with
+- **`docs/DECISIONS.md`** — D-001 … D-074. Every non-obvious choice with
   its alternatives and why. Read the recent ones before proposing a
   change to something it covers; append a new entry rather than quietly
   deciding differently.

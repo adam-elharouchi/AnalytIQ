@@ -2268,3 +2268,49 @@ behind, so any pull request would have been red.
    where it used to send them to the fallback. `reset-password` and
    `signin-link` now go to `/` when signed in and `/sign-in` when not. New
    code that leaves a guarded screen should do the same.
+
+---
+
+## D-074 — Deleting the app signs the student out; updating it does not
+
+**Date:** 2026-12-26 · **Phase:** after N6 · **Decided by:** Claude, for Adam
+to review
+
+**Context.** iOS keeps an app's Keychain items when the app is deleted, and
+the session lives there. A student who deleted AnalytIQ without signing out
+and installed it again was still signed in. So was anyone they had lent or
+sold the phone to without erasing it.
+
+**Decisions.**
+1. **The first launch of a new install clears the Keychain** before the
+   session is read: both tokens, the user and the reminder setting. The
+   splash screen stays up until that is done, so the old account is never
+   shown.
+2. **A new install is one whose database has no tables.** iOS deletes the
+   app's own files with it, `analytiq.db` included, and keeps them through
+   an update. No new dependency was needed.
+3. **An update is recognised by what older versions already wrote.** Every
+   version since N5 creates its review tables in that file the moment a
+   student is signed in, so a student who updates always has them. A marker
+   alone would have signed every updating student out once.
+4. **If the database cannot be opened, read or written, the student stays
+   signed in.** A session ends only on a definite "no".
+5. **Recording the install and clearing the Keychain are one transaction.**
+   Recorded but not cleared would leave the old account open for good.
+   Cleared but not recorded would sign the student out again at the next
+   launch.
+
+**What follows from it.** `analytiq.db` must never be renamed without
+carrying this check along: a new name looks like a new install, and the
+update that made the change would sign everyone out. Both files that use the
+name say so, and a test fails if they disagree.
+
+**Accepted.** Someone who already reinstalled an older version and is signed
+in through the leftover session stays signed in after updating, because that
+looks like any other update. Versions before N5 made the tables only when
+Review was opened. Neither affects a student: the app has never been
+released. It has no Expo build project, this Mac has no signing certificate,
+and the live server has no store address set.
+
+**Android.** The same code runs there and should find nothing to clear,
+because Android deletes this storage with the app. Not tried.
