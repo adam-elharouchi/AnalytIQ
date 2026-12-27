@@ -1,5 +1,5 @@
 """
-Celery's Redis transport, asking Redis for less (D-074).
+Celery's Redis transport, asking Redis for less (D-075).
 
 Production's Redis is Upstash's free plan: 500,000 requests a month, after
 which every request is refused. Stock kombu spends that in about four days

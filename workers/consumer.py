@@ -1,6 +1,6 @@
 """
 The worker's consumer: quiet when idle, and patient when Redis is out of
-requests (D-074).
+requests (D-075).
 
 Set as ``worker_consumer`` in the Celery config rather than as flags on the
 start command, so it holds however the worker is started. Render's dashboard

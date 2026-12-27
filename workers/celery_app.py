@@ -14,7 +14,7 @@ from workers import redis_transport
 
 logger = logging.getLogger(__name__)
 
-# Before anything connects: ask Redis for work far less often (D-074).
+# Before anything connects: ask Redis for work far less often (D-075).
 redis_transport.install()
 
 # Redis URL for broker and result backend

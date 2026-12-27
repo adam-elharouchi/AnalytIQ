@@ -1,6 +1,6 @@
 """
 tests/unit/test_worker_redis_budget.py — the worker lives within a free Redis
-plan, and survives running out of it (D-074).
+plan, and survives running out of it (D-075).
 
 Production's worker went down on 2026-12-11. Idle, it asked Redis for work
 every second and used the plan's 500,000 monthly requests in days. Redis then

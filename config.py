@@ -409,7 +409,7 @@ ANDROID_SHA256_CERT_FINGERPRINTS = [
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 CACHE_DEFAULT_TTL = int(os.getenv("CACHE_TTL", 300))  # 5 minutes default
 # How long the worker waits before trying again once the Redis plan's requests
-# are used up (D-074).
+# are used up (D-075).
 REDIS_QUOTA_RETRY_SECONDS = int(os.getenv("REDIS_QUOTA_RETRY_SECONDS", 900))
 FEATURE_CACHING = os.getenv("FEATURE_CACHING", "False").lower() == "true"
 

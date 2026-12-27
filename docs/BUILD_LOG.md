@@ -1872,7 +1872,28 @@ iPhone simulator build: the signed-out screens, a sign-in link, both fixed
 buttons, Settings and signing out. **Not checked** on the new versions:
 Android, a real iPhone, and scanning, PDFs and review beyond their tests.
 
-## 2026-12-26 — The worker, and Redis's monthly limit (D-074)
+## 2026-12-26 — Deleting the app now signs the student out (D-074)
+
+iOS keeps the saved sign-in when an app is deleted, so a reinstalled
+AnalytIQ opened straight into the last student's account. The first launch
+of a new install now clears it and shows the sign-in screen. Updating the
+app keeps the student signed in.
+
+**Checked.** Type check, lint, 266 tests (9 new) and `expo-doctor` (20 of
+20). The new tests use real SQLite and a stand-in Keychain that outlives the
+app's files. Eleven deliberate breaks each failed a test.
+
+On an iPhone 17 simulator, with its real Keychain, a made-up student and a
+stand-in server: the old version reinstalled opened the old account; the new
+version reinstalled opened sign-in; updating from the old version to the new
+one kept the student signed in; and so did closing and reopening the new
+one. No native code changed, so this used the Release build made earlier the
+same evening with each version's JavaScript put into it, not a fresh build.
+
+**Not checked:** a real iPhone, an update delivered by the App Store, and
+Android.
+
+## 2026-12-26 — The worker, and Redis's monthly limit (D-075)
 
 **What was wrong.** Scans, cards and solutions had not run since 11 December.
 The worker had used up the free Redis plan by asking for work every second,
