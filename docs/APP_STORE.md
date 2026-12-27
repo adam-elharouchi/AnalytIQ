@@ -21,12 +21,19 @@ Things marked **CONFIRM** are facts only Adam can check.
       and SKU `analytiq-ios`. On Google Play the package is the same,
       `com.myanalytiq.app`.
 - [ ] Create the reviewer account (§5).
-- [ ] Approve and publish the privacy policy (§6). Apple checks that the
+- [ ] Read and approve the privacy policy (§6), now written into
+      `templates/privacy.html`. Merging publishes it. Apple checks that the
       policy linked from the listing matches what the app does.
-- [ ] **Before December:** a `.com` sender in Resend and
-      `MAIL_DEFAULT_SENDER` on Render. Otherwise magic-link sign-in stops
-      when the `.org` domain lapses. The reviewer account uses a password,
-      so review itself doesn't depend on it.
+- [ ] Decide the minimum age (§6). The policy says 18 and over; the listing
+      says 4+.
+- [ ] Choose a contact address that receives mail and set `SUPPORT_EMAIL` on
+      Render. `/support` and the privacy policy then show it. Until then the
+      contact form is the only way in. Its messages appear in the superadmin
+      dashboard under Support, and nothing emails you, so check there.
+- [ ] **Before 5 January 2027,** when the `.org` registration expires: a
+      `.com` sender in Resend and `MAIL_DEFAULT_SENDER` on Render. Otherwise
+      magic-link sign-in and password resets stop. The reviewer account uses
+      a password, so review itself doesn't depend on it.
 
 ## 2. Store listing (Apple and Google)
 
@@ -70,8 +77,9 @@ questions, each one traced back to the sentence it came from.
 **Category:** Education (primary), Productivity (secondary).
 **Age rating:** 4+. The questionnaire answers are all "None"; there is no
 user-to-user content.
-**Support URL:** https://myanalytiq.com
-**Privacy policy URL:** https://myanalytiq.com/privacy (after §6 is published)
+**Support URL:** https://myanalytiq.com/support
+**Privacy policy URL:** https://myanalytiq.com/privacy
+(Both go live when D-071 is merged and deployed.)
 
 ## 3. Apple's privacy questions ("App Privacy" in App Store Connect)
 
@@ -108,6 +116,8 @@ functionality, none for tracking.
 - **Encrypted in transit:** yes (HTTPS only).
 - **Users can request deletion:** yes, in the app (Settings → Delete
   account), and it is immediate.
+- **Account deletion URL** (Google asks for one that works without the
+  app): https://myanalytiq.com/support#delete-account
 - **Required or optional:** email and name are required. Photos are optional
   (only if the student scans).
 
@@ -145,32 +155,21 @@ from fixed text, so nothing calls the AI.
 >
 > The app has no in-app purchases and no third-party sign-in.
 
-## 6. Privacy policy — draft additions for the student app
+## 6. Privacy policy
 
-The current policy (updated 2026-02-20) was written for the professor
-platform. Suggested new section, for Adam's wording and sign-off:
+The app section is written into `templates/privacy.html` ("The AnalytIQ App"),
+ahead of the numbered sections, which still cover the professor platform. The
+page is the only copy, so this file can't drift from it. **For Adam's
+sign-off, and ideally a lawyer's, before merging.**
 
-> **The AnalytIQ app (iPhone and Android)**
->
-> *What you give us.* Your name, email address and password (stored only as
-> a hash). The photos of pages you choose to scan, the text read from them
-> and any corrections you make. The cards, practice questions, answers,
-> questions about cards and solutions created from them, and your review
-> history.
->
-> *How it is processed.* Page photos and text are sent to Google's Gemini
-> API to read the page, make cards and questions, mark short answers and
-> work out problems. Google processes this on our behalf and does not use it
-> to train its models. Files are stored with Supabase, and the service runs
-> on Render.
->
-> *On your phone.* The app keeps a copy of your review queue and decks so
-> they work offline, and schedules review reminders on the phone itself. Your
-> study schedule is not sent to Apple or Google to deliver these reminders.
->
-> *What we do not do.* No advertising, no tracking across apps or websites,
-> no sale of personal information.
->
-> *Deleting your data.* Settings → Delete account removes your account, your
-> photos and everything made from them, immediately and permanently. Signing
-> out removes the copies kept on your phone.
+Each statement was checked against the code. Two things need Adam:
+
+- **CONFIRM, training.** The policy does not say whether Google trains on
+  students' pages. That depends on the Gemini key being on a paid project
+  (§4). Once confirmed, add to "How it is processed": "Google does not use it
+  to train its models." `test_it_does_not_yet_promise_what_google_does_with_pages`
+  guards this and should be removed at the same time.
+- **CONFIRM, age.** Section 11 says the Service is not for anyone under 18.
+  §2 rates the app 4+ and the app is for students, some of whom are 16 or 17.
+  Lowering the age brings children's privacy law into it, so it is not a
+  wording fix.

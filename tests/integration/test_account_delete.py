@@ -23,6 +23,7 @@ from unittest.mock import patch
 
 import bcrypt
 import pytest
+from psycopg2 import sql
 
 import config
 from core.auth import create_jwt_token
@@ -104,6 +105,79 @@ class TestEverythingGoes:
 
         assert resp.status_code == 503
         assert _exists(own_conn, uid) == (1, 1)
+
+
+class TestWhatIsLeft:
+    """The privacy policy names what outlives an account (D-071). It has to be
+    the whole list, so this looks for the person everywhere rather than in the
+    tables somebody remembered."""
+
+    # Table -> the words in the policy that disclose it.
+    DISCLOSED = {
+        "audit_log": "Security records of account events",
+        "password_resets": "if you asked for a password reset, your email address",
+        "contact_submissions": "Any message you sent to support",
+    }
+
+    def _tables_naming(self, own_conn, *needles):  # noqa: F811
+        """Every table with a row that contains one of *needles* in any column."""
+        own_conn.rollback()
+        found = set()
+        with own_conn.cursor() as cur:
+            cur.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
+            )
+            for (table,) in cur.fetchall():
+                for needle in needles:
+                    cur.execute(
+                        sql.SQL("SELECT 1 FROM {} t WHERE position(%s in t::text) > 0 LIMIT 1").format(
+                            sql.Identifier(table)
+                        ),
+                        (needle,),
+                    )
+                    if cur.fetchone():
+                        found.add(table)
+        return found
+
+    def test_only_what_the_privacy_policy_says(self, client, own_conn, account):  # noqa: F811
+        uid, email = account
+        token = _sign_in(client, email)["token"]
+        with own_conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO password_resets (email, token, expires_at) "
+                "VALUES (%s, %s, NOW() + INTERVAL '1 hour')",
+                (email, f"{uid}-reset"),
+            )
+        own_conn.commit()
+        sent = client.post(
+            "/api/v1/contact",
+            headers=_bearer(token),
+            json={"name": "S", "email": email, "subject": "Signing in", "message": "Help"},
+        )
+        assert sent.status_code == 201
+
+        try:
+            before = self._tables_naming(own_conn, uid, email)
+            assert {"users", "student_sources"} <= before
+
+            with patch("core.storage.delete_student_files", return_value=0):
+                resp = client.delete(
+                    "/api/users/delete", headers=_bearer(token), json={"password": _PW}
+                )
+            assert resp.status_code == 200, resp.get_json()
+
+            left = self._tables_naming(own_conn, uid, email)
+            assert left == set(self.DISCLOSED)
+            policy = " ".join(client.get("/privacy").get_data(as_text=True).split())
+            for table, words in self.DISCLOSED.items():
+                assert words in policy, f"the policy no longer discloses {table}"
+        finally:
+            own_conn.rollback()
+            with own_conn.cursor() as cur:
+                cur.execute("DELETE FROM password_resets WHERE email = %s", (email,))
+                cur.execute("DELETE FROM contact_submissions WHERE email = %s", (email,))
+            own_conn.commit()
 
 
 class TestRecentSignIn:

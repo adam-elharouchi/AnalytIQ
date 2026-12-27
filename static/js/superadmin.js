@@ -103,6 +103,7 @@ class SuperAdminDashboard {
                     case 'platform-settings-section': this.loadIpBlocklist(); break;
                     case 'audit-section':             this.loadAuditLog(1); break;
                     case 'approvals-section':         this.loadPendingApprovals(true); break;
+                    case 'support-section':           this.loadSupportTickets(); break;
                 }
             });
         });
@@ -494,7 +495,7 @@ class SuperAdminDashboard {
                     ${t.user_id ? '<span style="font-size: 0.75rem; background: var(--bg-dark); padding: 1px 4px; border-radius: 4px; margin-left: 0.5rem; color: var(--text-muted);">Registered</span>' : ''}
                 </td>
                 <td style="padding: 1rem; color: var(--text-muted); font-size: 0.9rem;">${escapeHtml(t.email)}</td>
-                <td style="padding: 1rem;"><div style="font-weight: 500; margin-bottom: 0.25rem;">${escapeHtml(t.subject)}</div><div style="font-size: 0.85rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px;">${escapeHtml(t.message)}</div></td>
+                <td style="padding: 1rem;"><div style="font-weight: 500; margin-bottom: 0.25rem;">${escapeHtml(t.subject)}</div><div style="font-size: 0.85rem; color: var(--text-muted); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 480px;">${escapeHtml(t.message)}</div></td>
                 <td style="padding: 1rem; color: var(--text-muted);">${date}</td>
                 <td style="padding: 1rem; text-align: right;">
                     <select data-sa-change="updateTicketStatus" data-sa-args="${saArgs(t.id)}" data-sa-arg-value="1"

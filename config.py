@@ -257,6 +257,11 @@ MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")
 MAIL_DEFAULT_SENDER = os.getenv("MAIL_DEFAULT_SENDER", "adamelharouchi@myanalytiq.org")
 RESEND_API_KEY = os.getenv("RESEND_API_KEY")
 
+# Shown on /support and in the privacy policy (D-071). It has to be a mailbox
+# somebody reads. Empty means neither page shows an address and the contact
+# form is the only way in, which is better than printing one that bounces.
+SUPPORT_EMAIL = os.getenv("SUPPORT_EMAIL", "").strip()
+
 # ============================================================================
 # LOGGING
 # ============================================================================

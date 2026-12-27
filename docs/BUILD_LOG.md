@@ -1770,3 +1770,56 @@ tests for the reviewer account now delete what they create, because
 leftover cards had changed an analytics test's platform-wide totals.
 Simulator: the new Settings rows and the delete screen. Deletion itself was
 not pressed on Adam's account.
+
+## 2026-12-26 — N6: the support page and the app's privacy section (D-071)
+
+Both stores open a Support URL and a Privacy Policy URL before they approve
+an app. `/support` was not a page: any unknown address shows the student home
+screen with a success code, so nothing had flagged it. The privacy policy
+dated from February and described only the professor platform.
+
+**`/support`** answers six common questions in the app's own words and has a
+contact form that works signed out. Messages are stored and appear in a new
+Support tab in the superadmin dashboard. The inbox was already there, but no
+tab opened it, so nobody could have read a message sent through the site.
+`/support#delete-account` is the account deletion link Google Play
+asks for.
+
+**`/privacy`** opens with a section on the app: what a student gives us, what
+goes to Google's Gemini, what stays on the phone, and how deletion works. It
+also says what is kept after deletion, because a few things are: security
+records, an unused password reset request, and support messages.
+
+`SUPPORT_EMAIL` is a new, optional setting. Until it is set neither page
+shows an email address.
+
+**Left for Adam** (all in `docs/APP_STORE.md`): approve the wording, choose
+the contact address, confirm the Gemini key is on a paid project, and settle
+the minimum age, since the policy says 18 and the listing says 4+.
+
+**Checked.** 1870 passed, 13 skipped, on Python 3.11 and PostgreSQL 14;
+flake8 and black clean. 23 of those tests are new. Six deliberate breaks
+each failed a test: removing the support page, removing the inbox's tab, dropping a disclosure from the
+policy, renaming a field the script uses, removing the deletion link's
+target, and making the form require a sign-in. In a browser at phone size: a
+message sent signed out reached the database and the dashboard, and a failed
+send kept what had been typed. That is also where the unreadable dark blue
+links were found and fixed.
+
+## 2026-12-26 — pypdf 6 to 7, for a crafted-PDF flaw
+
+The security scan turned pull request 86 red on a flaw published after the
+branch was written (CVE-2026-150312: a crafted PDF can use a very large
+amount of memory). Students and professors both upload PDFs, so it applies
+to us. The fix exists only in pypdf 7, so the pin moved from `>=6.21.1,<7`
+to `>=7.4.2,<8`; the later 7.x releases close more flaws of the same kind.
+
+This is shared code: professor chapters read PDFs with it too. We only open a
+file, count its pages and read its text, and none of that changed in 7.
+
+**Checked.** 1871 passed, 12 skipped, on Python 3.11 and PostgreSQL 14;
+pip-audit, bandit, flake8 and black clean. The tests mostly mock the reader,
+so seven real PDFs (276 pages) were also read with both versions. Every page
+kept exactly the same characters. Only spacing moved: two files that used to
+come out one word per line now read as sentences, and in one 93-page file
+about 20 headings now run into the next word ("PolicyLast").

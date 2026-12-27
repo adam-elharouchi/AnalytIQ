@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Support · AnalytIQ</title>
+  <!-- The Support URL in the App Store and Google Play listings (D-071).
+       Standalone, like signin-link.html: whoever lands here came from a store
+       page or the app, is often signed out, and has no use for the professor
+       platform's navigation that base.html pages carry. -->
+  <meta name="description" content="Help with the AnalytIQ study app, and how to contact us." />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#111827" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <link rel="stylesheet" href="/static/css/student.css" />
+  <!-- Here rather than in student.css: the service worker serves that sheet
+       cache-first, so a phone with the web app installed would get this page
+       without its styles. -->
+  <style>
+    .sup-shell { padding-bottom: 2rem; }
+    /* styles.css gives plain links no colour, and the browser's own blue is
+       unreadable on this background. */
+    .sup-shell a { color: var(--color-info-text); }
+    .sup-shell .sup-brand { color: inherit; text-decoration: none; }
+    .sup-lead { margin: 0 0 1.5rem; line-height: 1.6; }
+    .sup-section { margin: 2rem 0 0.75rem; font-size: 1.125rem; }
+    .sup-faq { margin-bottom: 0.5rem; padding: 0; scroll-margin-top: 5rem; }
+    .sup-faq > summary {
+      min-height: 3rem;
+      padding: 0.75rem 1rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sup-faq > p { margin: 0; padding: 0 1rem 0.875rem; line-height: 1.6; }
+    .sup-faq > summary:focus-visible,
+    .sup-links a:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    .sup-message { min-height: 9rem; padding: 0.625rem 0.75rem; line-height: 1.5; resize: vertical; }
+    .sup-send { margin-top: 1rem; }
+    .sup-status { margin: 0.875rem 0 0; line-height: 1.5; }
+    .sup-links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin-top: 2rem; }
+  </style>
+</head>
+<body>
+  <div class="stu-shell sup-shell">
+    <header class="stu-header"><h1><a class="sup-brand" href="/">AnalytIQ</a> Support</h1></header>
+    <main class="stu-main">
+      <p class="sup-lead">Help with the AnalytIQ study app. If your answer isn't here,
+        <a href="#contact">send us a message</a>.</p>
+
+      <h2 class="sup-section" style="margin-top:0">Common questions</h2>
+
+      <details class="stu-card sup-faq">
+        <summary>I can't sign in</summary>
+        <p>You can sign in with your password or with a link we email you. If you've forgotten your
+          password, tap “Forgot your password?” on the sign-in screen and we'll email you a link to set a
+          new one. If an email doesn't arrive, check your spam folder and that the address is spelled
+          correctly.</p>
+      </details>
+
+      <details class="stu-card sup-faq">
+        <summary>A scan is stuck or didn't finish</summary>
+        <p>Open it from the Decks tab. If it stopped, you'll see a “Try again” button. Your photos are
+          kept, so you don't need to take them again. A clear, well-lit photo of the whole page reads
+          best.</p>
+      </details>
+
+      <details class="stu-card sup-faq">
+        <summary>A card or an answer looks wrong</summary>
+        <p>Each card shows the sentence it came from, so you can check it against your page. Open the deck
+          to edit a card, set it aside or delete it. Cards are made by AI and can be wrong, so go with your
+          course material if they disagree.</p>
+      </details>
+
+      <details class="stu-card sup-faq">
+        <summary>I'm not getting reminders</summary>
+        <p>Turn on “Review reminders” in Settings. You'll get one a day at most, and only when cards are
+          due. If the switch won't turn on, notifications are off for AnalytIQ in your phone's own
+          settings.</p>
+      </details>
+
+      <details class="stu-card sup-faq">
+        <summary>What works without a connection?</summary>
+        <p>You can review cards that are already on your phone and open decks you've opened before. Your
+          reviews are sent when you're back online. Scanning, practising and solving need a connection.</p>
+      </details>
+
+      <details class="stu-card sup-faq" id="delete-account">
+        <summary>How do I delete my account?</summary>
+        <p>In the app, go to Settings, then “Delete account”. Your account, your photos and everything made
+          from them are deleted straight away, and this can't be undone. You can also do it on the web:
+          <a href="/student/settings">sign in and open Settings</a>. If you can't sign in, send us a message
+          below using the email address on your account. The
+          <a href="/privacy#app-deletion">privacy policy</a> says what we keep afterwards.</p>
+      </details>
+
+      <h2 class="sup-section" id="contact">Contact us</h2>
+      <form class="stu-card" id="supportForm">
+        {% if support_email %}
+        <p class="stu-meta" style="margin:0">Send a message here, or email
+          <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
+        {% endif %}
+        <label class="stu-field">
+          <span>Your name</span>
+          <input class="stu-input" id="supportName" name="name" autocomplete="name" maxlength="100" required />
+        </label>
+        <label class="stu-field">
+          <span>Your email, so we can reply</span>
+          <input class="stu-input" id="supportEmail" name="email" type="email" autocomplete="email"
+                 maxlength="254" required />
+        </label>
+        <label class="stu-field">
+          <span>What is it about?</span>
+          <select class="stu-input" id="supportTopic" name="subject" required>
+            <option value="">Choose a topic</option>
+            <option>Signing in</option>
+            <option>Scans and photos</option>
+            <option>Cards and practice</option>
+            <option>Solving a problem</option>
+            <option>Reminders</option>
+            <option>My account or my data</option>
+            <option>Something else</option>
+          </select>
+        </label>
+        <label class="stu-field">
+          <span>Message</span>
+          <textarea class="stu-input sup-message" id="supportMessage" name="message" maxlength="5000"
+                    required></textarea>
+        </label>
+        <p class="stu-meta" style="margin:0.5rem 0 0">Please don't include your password.</p>
+        <button class="stu-btn stu-btn--primary stu-btn--block sup-send" id="supportSend"
+                type="submit">Send message</button>
+        <p class="sup-status" id="supportStatus" role="status"></p>
+      </form>
+
+      <nav class="sup-links stu-meta" aria-label="Legal">
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms</a>
+      </nav>
+    </main>
+  </div>
+  <script src="/static/js/support.js?v=1"></script>
+</body>
+</html>
