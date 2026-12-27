@@ -72,7 +72,7 @@ class TestPrivacyPolicy:
     def test_it_covers_the_app(self, client):
         html = _html(client, "/privacy")
         assert 'id="app"' in html
-        for fact in ("Gemini", "Supabase", "Render", "Delete account"):
+        for fact in ("Gemini", "Supabase", "Render", "Delete account", "PDF", "time zone"):
             assert fact in html[html.index('id="app"') : html.index("1. Information We Collect")]
 
     def test_it_says_how_to_make_contact(self, client):

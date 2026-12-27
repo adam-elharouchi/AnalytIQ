@@ -78,6 +78,10 @@ class TestTextLayerDetection:
         """Scanners stamp a few characters on an image page; that is not text."""
         assert not extract.has_usable_text_layer(["Page 1", "Page 2", "Page 3"])
 
+    def test_characters_the_database_cannot_hold_are_dropped(self):
+        """Some fonts map to NUL; one in a page would fail the whole scan."""
+        assert extract.pdf_page_texts(_text_pdf([r"Net\000present value"])) == ["Netpresent value"]
+
     def test_an_unparseable_pdf_yields_no_pages(self):
         assert extract.pdf_page_texts(b"not a pdf at all") == []
 

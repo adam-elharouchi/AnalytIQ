@@ -127,7 +127,10 @@
 
   async function load() {
     try {
-      var resp = await authFetch('/api/v1/student/home');
+      // The browser's time zone, so "today" and the streak follow its midnight.
+      var tz = '';
+      try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* the server counts in UTC */ }
+      var resp = await authFetch('/api/v1/student/home' + (tz ? '?tz=' + encodeURIComponent(tz) : ''));
       if (!resp.ok) throw new Error('Could not load your home screen');
       var home = await resp.json();
 

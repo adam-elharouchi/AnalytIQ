@@ -2194,3 +2194,77 @@ rated 4+. That is a product and legal decision.
 
 **Not done.** `POST /api/contact` has no rate limit of its own, only the
 default (D-055), and nothing emails Adam when a message arrives.
+
+---
+
+## D-072 — Home shows real pages and the student's own day; the app takes PDFs
+
+**Date:** 2026-12-26 · **Phase:** after N6 · **Decided by:** Adam (go-ahead),
+Claude (how)
+
+**Context.** Home listed recent scans with an empty box where a picture
+belonged, and tapping one did nothing. The streak and "reviewed today" were
+counted in UTC, so a student in New York who studied Monday at 6pm and
+Tuesday at 8pm had a streak of 1. PDFs worked on the website and not in the
+app.
+
+**Decisions.**
+1. **Small pictures are made on request and kept by the phone, not stored.**
+   `GET /pages/<id>/thumbnail` cuts a 120 × 150 JPEG from the stored photo.
+   The phone keeps it under the page's id, so each is asked for once. Storing
+   a second file per scan would mean another thing to find and delete with a
+   scan or an account, and old scans would have needed a backfill.
+2. **The phone says which time zone it is in, and Postgres decides whether
+   that is a real one.** `GET /home?tz=America/New_York`. A missing, malformed
+   or unknown name counts in UTC as before, so older apps keep working.
+   The website sends it too, so both show the same streak.
+3. **A PDF page has no picture.** Its stored file is the whole document, so
+   Home shows a page icon, and "See the page" shows that page's text with a
+   button to open the file. `access-token` now says which kind a page is.
+4. **The daily page limit is checked before a PDF is stored**, and a file
+   longer than a whole day's allowance is told to split, because waiting
+   until tomorrow would not help. Locked and damaged files say so.
+5. **A refused PDF leaves nothing behind.** The app deletes the empty scan,
+   which would otherwise sit in Decks as "Not started".
+6. **Signing out clears pages from the phone.** The pickers, the resizer and
+   iOS itself each keep a working copy of what was picked. Those, the small
+   pictures and a scan not yet sent are deleted on sign-out and on account
+   deletion. A PDF's copies also go once it has been sent.
+7. **Pillow is a new server dependency**, only for the small pictures. It
+   may open JPEG, PNG and WebP and nothing else, at most 25 megapixels.
+
+**One exception in the security scan, approved by Adam on 2026-12-26.**
+CVE-2026-137940 (published 22 December) covers every Pillow release, and the
+fix is merged but not released, so the CI scan failed on it. It needs
+`ImageMath` and a crafted TIFF; this code uses neither. `ci.yml` now ignores
+that one advisory, with the reason beside it, and every other advisory still
+fails the build. A test fails if our code ever reaches `ImageMath`. **Remove
+the flag when a fixed Pillow is released**; `requirements.txt` already lets it
+in. The alternative was to hold the branch until then. Pillow's July release
+has over 40 advisories by now, so this will come up again; each one is a new
+decision, not covered by this one.
+
+**Not decided here.** The daily limit is 30 pages by default, which many
+lecture decks exceed, although a PDF with real text costs no AI call to read.
+A scan holds 50 pages; a longer PDF is cut, and the app says so.
+
+---
+
+## D-073 — The app follows Expo's expected versions, and leaves a closed screen by name
+
+**Date:** 2026-12-26 · **Phase:** after N6 · **Decided by:** Adam (go-ahead),
+Claude (how)
+
+**Context.** `expo-doctor` gates the app's CI, and it fails when Expo
+publishes newer patch versions than the ones installed. 17 packages were
+behind, so any pull request would have been red.
+
+**Decisions.**
+1. **Update with `expo install --fix`, within SDK 58**, in a commit of its
+   own. The alternative, telling `expo-doctor` to skip the version check,
+   would hide the mismatches that crash native builds.
+2. **Screens say where to go; they do not lean on the router's fallback.**
+   The new `expo-router` ignores a move to a screen the student may not see,
+   where it used to send them to the fallback. `reset-password` and
+   `signin-link` now go to `/` when signed in and `/sign-in` when not. New
+   code that leaves a guarded screen should do the same.

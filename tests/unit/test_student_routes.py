@@ -12,6 +12,7 @@ Covers the Phase 1 endpoints of AnalytIQ_Mobile_Spec.pdf:
   POST /api/v1/student/sources/<id>/pdf
   GET  /api/v1/student/pages/<id>/access-token
   GET  /api/v1/student/pages/<id>/image
+  GET  /api/v1/student/pages/<id>/thumbnail
 
 The database is mocked here; the isolation guarantees these routes depend on are
 tested for real in tests/integration/test_student_isolation.py. What this file
@@ -301,13 +302,15 @@ class TestRegisterPage:
 # ---------------------------------------------------------------------------
 
 
-def _pdf_bytes(pages=2):
+def _pdf_bytes(pages=2, user_password=None):
     """A minimal real PDF, so pypdf's page count is exercised rather than mocked."""
     import pypdf
 
     writer = pypdf.PdfWriter()
     for _ in range(pages):
         writer.add_blank_page(width=200, height=200)
+    if user_password is not None:
+        writer.encrypt(user_password, owner_password="owner", algorithm="AES-256")
     buf = io.BytesIO()
     writer.write(buf)
     return buf.getvalue()
@@ -327,29 +330,78 @@ class TestPdfUpload:
         )
         assert resp.status_code == 400
 
+    def _send(self, client, data, allowance=None):
+        with patch("blueprints.student.usage.check_allowance", side_effect=allowance):
+            return client.post(
+                "/api/v1/student/sources/s-1/pdf",
+                data={"file": (io.BytesIO(data), "lecture.pdf")},
+                content_type="multipart/form-data",
+                headers=AUTH,
+            )
+
     @patch("blueprints.student.storage.upload_student_file")
     def test_creates_one_page_row_per_pdf_page(self, mock_upload, client, student_cursor, cursor):
         cursor.fetchone.return_value = ("s-1",)
         mock_upload.return_value = "students/stu-1/s-1/source.pdf"
-        resp = client.post(
-            "/api/v1/student/sources/s-1/pdf",
-            data={"file": (io.BytesIO(_pdf_bytes(3)), "lecture.pdf")},
-            content_type="multipart/form-data",
-            headers=AUTH,
-        )
+        resp = self._send(client, _pdf_bytes(3))
         assert resp.status_code == 201
         assert resp.get_json()["page_count"] == 3
+        assert resp.get_json()["pages_in_pdf"] == 3
+
+    @patch("blueprints.student.storage.upload_student_file")
+    def test_says_when_a_long_pdf_was_cut_short(self, mock_upload, client, student_cursor, cursor):
+        cursor.fetchone.return_value = ("s-1",)
+        mock_upload.return_value = "students/stu-1/s-1/source.pdf"
+        body = self._send(client, _pdf_bytes(53)).get_json()
+        assert (body["page_count"], body["pages_in_pdf"]) == (50, 53)
 
     @patch("blueprints.student.storage.upload_student_file", return_value=None)
     def test_reports_a_storage_failure(self, mock_upload, client, student_cursor, cursor):
         cursor.fetchone.return_value = ("s-1",)
-        resp = client.post(
-            "/api/v1/student/sources/s-1/pdf",
-            data={"file": (io.BytesIO(_pdf_bytes(1)), "lecture.pdf")},
-            content_type="multipart/form-data",
-            headers=AUTH,
-        )
-        assert resp.status_code == 502
+        assert self._send(client, _pdf_bytes(1)).status_code == 502
+
+    @patch("blueprints.student.storage.upload_student_file")
+    def test_a_locked_pdf_says_so(self, mock_upload, client, student_cursor, cursor):
+        cursor.fetchone.return_value = ("s-1",)
+        resp = self._send(client, _pdf_bytes(2, user_password="secret"))
+        assert resp.status_code == 400
+        assert "locked with a password" in resp.get_json()["error"]
+        mock_upload.assert_not_called()
+
+    @patch("blueprints.student.storage.upload_student_file")
+    def test_a_pdf_that_only_restricts_printing_is_accepted(
+        self, mock_upload, client, student_cursor, cursor
+    ):
+        """Publishers do this often; the file opens with no password."""
+        cursor.fetchone.return_value = ("s-1",)
+        mock_upload.return_value = "students/stu-1/s-1/source.pdf"
+        assert self._send(client, _pdf_bytes(2, user_password="")).status_code == 201
+
+    @patch("blueprints.student.storage.upload_student_file")
+    def test_over_the_daily_limit_nothing_is_stored(
+        self, mock_upload, client, student_cursor, cursor
+    ):
+        from services.student.usage import UsageLimitExceeded
+
+        cursor.fetchone.return_value = ("s-1",)
+        over = UsageLimitExceeded("That would be 35 pages today", "daily", 30, 25)
+        resp = self._send(client, _pdf_bytes(10), allowance=over)
+        assert resp.status_code == 429
+        assert resp.get_json()["error"] == "That would be 35 pages today"
+        assert resp.get_json()["scope"] == "daily"
+        mock_upload.assert_not_called()
+
+    def test_a_pdf_bigger_than_a_whole_day_is_not_told_to_wait(
+        self, client, student_cursor, cursor
+    ):
+        """'Resets at midnight' would be refused again tomorrow."""
+        from services.student.usage import UsageLimitExceeded
+
+        cursor.fetchone.return_value = ("s-1",)
+        over = UsageLimitExceeded("Your limit resets at midnight UTC.", "daily", 30, 0)
+        error = self._send(client, _pdf_bytes(42), allowance=over).get_json()["error"]
+        assert "42 pages" in error and "30 a day" in error and "Split it" in error
+        assert "midnight" not in error
 
 
 # ---------------------------------------------------------------------------
@@ -374,12 +426,19 @@ class TestPageImage:
         """A token minted for one page must not open another."""
         from core.auth import verify_media_token
 
-        cursor.fetchone.return_value = ("pg-1",)
+        cursor.fetchone.return_value = ("students/stu-1/s-1/1_page.jpg", 1, "Read text")
         resp = client.get("/api/v1/student/pages/pg-1/access-token", headers=AUTH)
         assert resp.status_code == 200
+        assert (resp.get_json()["kind"], resp.get_json()["text"]) == ("image", None)
         token = resp.get_json()["token"]
         assert verify_media_token(token, "student_page", "pg-1") is True
         assert verify_media_token(token, "student_page", "pg-2") is False
+
+    def test_a_pdf_page_comes_with_its_text(self, client, student_cursor, cursor):
+        """The file is the whole document, which an image view cannot show."""
+        cursor.fetchone.return_value = ("students/stu-1/s-1/source.pdf", 12, "Net present value")
+        body = client.get("/api/v1/student/pages/pg-1/access-token", headers=AUTH).get_json()
+        assert (body["kind"], body["page_no"], body["text"]) == ("pdf", 12, "Net present value")
 
     @patch("blueprints.student._page_owner", return_value="stu-1")
     @patch("blueprints.student.storage.get_student_file_url")

@@ -73,7 +73,9 @@ def pdf_page_texts(pdf_bytes):
         texts = []
         for page in reader.pages:
             try:
-                texts.append((page.extract_text() or "").strip())
+                # Some fonts map to NUL, which Postgres text cannot hold: one
+                # would fail the whole scan when the page is saved.
+                texts.append((page.extract_text() or "").replace("\x00", "").strip())
             except Exception:
                 # One unreadable page should not lose the other nineteen.
                 logger.warning("Could not read text from a PDF page", exc_info=True)
