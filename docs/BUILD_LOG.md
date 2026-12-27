@@ -1847,9 +1847,10 @@ and `DB_POOL_MAX` defaults to 5, so two requests in one process can exhaust
 the pool. Production runs sync workers, one request at a time each, so it
 cannot happen there. It would if `gunicorn.conf.py` moved to threads.
 
-**Checked.** 1911 passed, 12 skipped, on Python 3.11 and PostgreSQL 14;
-flake8, black and bandit clean. pip-audit fails on Pillow (see D-072). 249
-tests pass in the app, type check and lint clean. 17 deliberate breaks on the server and 23 in the app each
+**Checked.** 1912 passed, 12 skipped, on Python 3.11 and PostgreSQL 14;
+flake8, black and bandit clean. pip-audit passes with one exception, for an
+unreleased Pillow fix (see D-072); with it in place the scan was seen to fail
+on an older Pillow and an older pypdf. 249 tests pass in the app, type check and lint clean. 17 deliberate breaks on the server and 23 in the app each
 failed a test. The time-zone tests were also run with the clock moved 13
 hours, since what they prove depends on the hour. In the iPhone simulator,
 against a local server run the way production is: pictures, taps, a normal, a

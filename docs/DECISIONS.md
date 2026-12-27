@@ -2233,12 +2233,16 @@ app.
 7. **Pillow is a new server dependency**, only for the small pictures. It
    may open JPEG, PNG and WebP and nothing else, at most 25 megapixels.
 
-**Open, for Adam: Pillow and the security scan.** CVE-2026-137940 (published
-22 December) covers every Pillow release, and the fix is merged but not
-released. It needs `ImageMath` and a TIFF; this code uses neither. The CI
-scan fails on it all the same. Either the scan gets one written exception, or
-this waits for Pillow's next release. Pillow has had 44 advisories against
-its July release alone, so this will come up again.
+**One exception in the security scan, approved by Adam on 2026-12-26.**
+CVE-2026-137940 (published 22 December) covers every Pillow release, and the
+fix is merged but not released, so the CI scan failed on it. It needs
+`ImageMath` and a crafted TIFF; this code uses neither. `ci.yml` now ignores
+that one advisory, with the reason beside it, and every other advisory still
+fails the build. A test fails if our code ever reaches `ImageMath`. **Remove
+the flag when a fixed Pillow is released**; `requirements.txt` already lets it
+in. The alternative was to hold the branch until then. Pillow's July release
+has over 40 advisories by now, so this will come up again; each one is a new
+decision, not covered by this one.
 
 **Not decided here.** The daily limit is 30 pages by default, which many
 lecture decks exceed, although a PDF with real text costs no AI call to read.

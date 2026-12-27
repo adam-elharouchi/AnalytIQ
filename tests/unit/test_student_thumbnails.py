@@ -9,7 +9,10 @@ than a 404.
 
 import io
 import struct
+import subprocess
+import sys
 import zlib
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,6 +21,7 @@ from PIL import Image
 from services.student import thumbs
 
 AUTH = {"X-Test-User-ID": "stu-1", "X-Test-User-Role": "student"}
+ROOT = Path(__file__).resolve().parents[2]
 RED, BLUE = (220, 30, 30), (30, 30, 220)
 
 
@@ -65,6 +69,25 @@ class TestMakeThumbnail:
 
     def test_formats_we_did_not_choose_are_not_decoded(self):
         assert thumbs.make_thumbnail(_photo(size=(50, 50), fmt="TIFF")) is None
+
+    def test_the_reason_ci_may_ignore_the_pillow_flaw_still_holds(self):
+        """CI ignores CVE-2026-137940 because nothing here reaches ImageMath.
+
+        If this fails, take --ignore-vuln out of ci.yml or stop using it (D-072).
+        """
+        script = (
+            "import io, sys; from PIL import Image; from services.student import thumbs\n"
+            "for fmt in ('JPEG', 'PNG', 'WEBP'):\n"
+            "    f = io.BytesIO(); Image.new('RGB', (300, 400)).save(f, fmt)\n"
+            "    assert thumbs.make_thumbnail(f.getvalue())\n"
+            "sys.exit('PIL.ImageMath' in sys.modules)"
+        )
+        assert subprocess.run([sys.executable, "-c", script], cwd=ROOT, timeout=60).returncode == 0
+        ours = [ROOT / "app.py", ROOT / "config.py"]
+        for folder in ("blueprints", "core", "repositories", "services", "workers"):
+            ours += (ROOT / folder).rglob("*.py")
+        assert len(ours) > 50
+        assert [str(f) for f in ours if "ImageMath" in f.read_text(encoding="utf-8")] == []
 
     def test_a_small_file_that_unpacks_huge_is_refused_before_decoding(self):
         def chunk(kind, body):

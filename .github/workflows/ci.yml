@@ -125,10 +125,18 @@ jobs:
       # (requirements.txt only; dev tools live in requirements-dev.txt). The
       # Python 3.9 -> 3.11 upgrade let the previously-unfixable transitive CVEs
       # (python-dotenv, click, requests, urllib3) be pinned to their fixed
-      # versions, so the per-advisory --ignore-vuln allowlist is no longer needed.
+      # versions.
+      #
+      # ONE EXCEPTION, approved by Adam on 2026-12-26 (D-072):
+      # CVE-2026-137940, Pillow. It covers every release up to 13.0.0 and the
+      # fix is merged but not released. It needs ImageMath and a crafted TIFF;
+      # our one use of Pillow (services/student/thumbs.py) never loads
+      # ImageMath and refuses TIFF, and test_student_thumbnails.py holds it to
+      # both. REMOVE THE FLAG once a fixed Pillow is out. Any other advisory,
+      # in Pillow or elsewhere, still fails the build.
       run: |
         pip install pip-audit
-        pip-audit -r requirements.txt --desc
+        pip-audit -r requirements.txt --desc --ignore-vuln CVE-2026-137940
 
     - name: Upload security report
       uses: actions/upload-artifact@v4
