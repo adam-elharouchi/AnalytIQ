@@ -1850,9 +1850,24 @@ cannot happen there. It would if `gunicorn.conf.py` moved to threads.
 **Checked.** 1912 passed, 12 skipped, on Python 3.11 and PostgreSQL 14;
 flake8, black and bandit clean. pip-audit passes with one exception, for an
 unreleased Pillow fix (see D-072); with it in place the scan was seen to fail
-on an older Pillow and an older pypdf. 249 tests pass in the app, type check and lint clean. 17 deliberate breaks on the server and 23 in the app each
+on an older Pillow and an older pypdf. 249 tests pass in the app, type check
+and lint clean. 17 deliberate breaks on the server and 23 in the app each
 failed a test. The time-zone tests were also run with the clock moved 13
 hours, since what they prove depends on the hour. In the iPhone simulator,
 against a local server run the way production is: pictures, taps, a normal, a
 locked and an over-long PDF, cards from a PDF, a photo scan, and signing out.
 Reading and card-making used a stand-in for Gemini. Android was not tried.
+
+## 2026-12-26 — The app's Expo packages (D-073)
+
+17 packages moved to the versions SDK 58 now expects, because the app's CI
+runs `expo-doctor` and it had started to fail. No change of SDK.
+
+**It broke one thing.** On the two screens opened from emails (sign-in link
+and password reset), "Back to sign in" did nothing for a student who was
+already signed in. Fixed, with tests that failed on the new packages first.
+
+**Checked.** Type check, lint, 257 tests and `expo-doctor` (20 of 20), and an
+iPhone simulator build: the signed-out screens, a sign-in link, both fixed
+buttons, Settings and signing out. **Not checked** on the new versions:
+Android, a real iPhone, and scanning, PDFs and review beyond their tests.

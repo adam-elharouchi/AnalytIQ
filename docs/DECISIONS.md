@@ -2247,3 +2247,24 @@ decision, not covered by this one.
 **Not decided here.** The daily limit is 30 pages by default, which many
 lecture decks exceed, although a PDF with real text costs no AI call to read.
 A scan holds 50 pages; a longer PDF is cut, and the app says so.
+
+---
+
+## D-073 — The app follows Expo's expected versions, and leaves a closed screen by name
+
+**Date:** 2026-12-26 · **Phase:** after N6 · **Decided by:** Adam (go-ahead),
+Claude (how)
+
+**Context.** `expo-doctor` gates the app's CI, and it fails when Expo
+publishes newer patch versions than the ones installed. 17 packages were
+behind, so any pull request would have been red.
+
+**Decisions.**
+1. **Update with `expo install --fix`, within SDK 58**, in a commit of its
+   own. The alternative, telling `expo-doctor` to skip the version check,
+   would hide the mismatches that crash native builds.
+2. **Screens say where to go; they do not lean on the router's fallback.**
+   The new `expo-router` ignores a move to a screen the student may not see,
+   where it used to send them to the fallback. `reset-password` and
+   `signin-link` now go to `/` when signed in and `/sign-in` when not. New
+   code that leaves a guarded screen should do the same.
