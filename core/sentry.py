@@ -8,7 +8,7 @@ from sentry_sdk.integrations.redis import RedisIntegration
 from sentry_sdk.integrations.celery import CeleryIntegration
 
 
-def init_sentry(app):
+def init_sentry(app=None, logger=None, include_local_variables=True):
     """
     Initialize Sentry error tracking for production monitoring
 
@@ -17,7 +17,11 @@ def init_sentry(app):
     - Performance monitoring (transactions)
     - Release tracking for deployment correlation
     - Environment tagging (production/staging)
+
+    The web app passes itself. The Celery worker has no Flask app, so it passes
+    a logger, and turns local variables off because its own hold students' work.
     """
+    logger = logger or app.logger
     environment = os.getenv("FLASK_ENV", "production")
 
     if environment == "testing":
@@ -25,7 +29,7 @@ def init_sentry(app):
 
     sentry_dsn = os.getenv("SENTRY_DSN")
     if not sentry_dsn:
-        app.logger.warning("⚠️  Sentry DSN not configured. Error monitoring disabled.")
+        logger.warning("⚠️  Sentry DSN not configured. Error monitoring disabled.")
         return
 
     # Get app version from environment or git
@@ -48,11 +52,12 @@ def init_sentry(app):
         # Additional Context
         send_default_pii=False,  # Don't send personally identifiable information
         attach_stacktrace=True,
+        include_local_variables=include_local_variables,
         # Before Send Hook (filter sensitive data)
         before_send=filter_sensitive_data,
     )
 
-    app.logger.info(f"✅ Sentry initialized for {environment} environment")
+    logger.info(f"✅ Sentry initialized for {environment} environment")
 
 
 def filter_sensitive_data(event, hint):

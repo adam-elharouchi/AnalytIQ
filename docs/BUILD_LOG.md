@@ -1892,3 +1892,23 @@ same evening with each version's JavaScript put into it, not a fresh build.
 
 **Not checked:** a real iPhone, an update delivered by the App Store, and
 Android.
+
+## 2026-12-26 — The worker, and Redis's monthly limit (D-075)
+
+**What was wrong.** Scans, cards and solutions had not run since 11 December.
+The worker had used up the free Redis plan by asking for work every second,
+crashed when refused, and was suspended by Render. GitHub and the code on
+`main` were fine.
+
+**Built.** The worker asks far less often, waits instead of crashing if the
+limit is reached, and reports its errors to Sentry.
+
+**Checked.** 1925 passed, 12 skipped, on Python 3.11 and PostgreSQL 14;
+flake8, black and bandit clean. Eight deliberate breaks each failed a test;
+one test runs the real worker against a Redis that refuses everything. Also
+by hand, on a real Redis: 2 idle requests in about 45 seconds, where the old
+worker made about 65; jobs picked up in under 0.05 seconds; an outage, then
+recovery with no restart; and a clean stop in 16 to 20 seconds.
+
+**Not checked:** anything on Render or Upstash. The worker is still suspended,
+and needs this deployed, the monthly limit reset, and a manual resume.
