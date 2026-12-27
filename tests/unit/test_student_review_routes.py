@@ -8,6 +8,7 @@ tests/unit/test_student_review_routes.py — the Phase 4 endpoints.
   GET  /api/v1/student/home
 """
 
+import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -280,48 +281,62 @@ class TestSubmitAttempt:
 
 
 class TestHome:
+    TODAY = datetime.date(2026, 12, 26)
+
+    def _home(
+        self, client, cursor, days=(), recent=(), due=0, reviewed=0, url="/api/v1/student/home"
+    ):
+        cursor.fetchone.side_effect = [(due,), (20,), (self.TODAY, reviewed)]
+        cursor.fetchall.side_effect = [[(d,) for d in days], list(recent)]
+        return client.get(url, headers=AUTH).get_json()
+
+    def _ago(self, n):
+        return self.TODAY - datetime.timedelta(days=n)
+
     def test_reports_what_the_home_screen_needs(self, client, student_cursor, cursor):
-        cursor.fetchone.side_effect = [(7,), (20,), (3,)]
-        cursor.fetchall.side_effect = [[], [("s-1", "Lecture 4", "ready", 12)]]
-        body = client.get("/api/v1/student/home", headers=AUTH).get_json()
+        row = ("s-1", "Lecture 4", "ready", 12, "page", "photos", 24, 6, "pg-1")
+        body = self._home(client, cursor, recent=[row], due=7, reviewed=3)
         assert body["due_today"] == 7
         assert body["daily_goal"] == 20
         assert body["reviewed_today"] == 3
-        assert body["recent_sources"][0]["title"] == "Lecture 4"
+        assert body["recent_sources"] == [
+            {
+                "id": "s-1",
+                "title": "Lecture 4",
+                "status": "ready",
+                "page_count": 12,
+                "mode": "page",
+                "kind": "photos",
+                "cards": 24,
+                "exercises": 6,
+                "thumb_page_id": "pg-1",
+            }
+        ]
 
-    def test_a_streak_is_counted_from_the_review_log(self, client, student_cursor, cursor):
+    @pytest.mark.parametrize(
+        "ago, streak",
+        [
+            ([0, 1, 2], 3),  # today and the two days before
+            ([1, 2], 2),  # nothing yet today: yesterday's streak still stands
+            ([0, 3], 1),  # a gap stops the count
+            ([2, 3], 0),  # two days without study ends it
+            ([], 0),
+        ],
+    )
+    def test_a_streak_is_counted_from_the_review_log(
+        self, client, student_cursor, cursor, ago, streak
+    ):
         """Computed, not stored — a stored streak drifts."""
-        import datetime
+        body = self._home(client, cursor, days=[self._ago(n) for n in ago])
+        assert body["streak_days"] == streak
 
-        today = datetime.date.today()
-        cursor.fetchone.side_effect = [(0,), (20,), (1,)]
-        cursor.fetchall.side_effect = [
-            [
-                (today,),
-                (today - datetime.timedelta(days=1),),
-                (today - datetime.timedelta(days=2),),
-            ],
-            [],
-        ]
-        body = client.get("/api/v1/student/home", headers=AUTH).get_json()
-        assert body["streak_days"] == 3
-
-    def test_a_broken_streak_stops_counting(self, client, student_cursor, cursor):
-        import datetime
-
-        today = datetime.date.today()
-        cursor.fetchone.side_effect = [(0,), (20,), (0,)]
-        cursor.fetchall.side_effect = [
-            [(today,), (today - datetime.timedelta(days=3),)],
-            [],
-        ]
-        body = client.get("/api/v1/student/home", headers=AUTH).get_json()
-        assert body["streak_days"] == 1
-
-    def test_no_reviews_yet_is_a_zero_streak(self, client, student_cursor, cursor):
-        cursor.fetchone.side_effect = [(0,), (20,), (0,)]
-        cursor.fetchall.side_effect = [[], []]
-        assert client.get("/api/v1/student/home", headers=AUTH).get_json()["streak_days"] == 0
+    @pytest.mark.parametrize("tz", ["", "'; DROP TABLE users;--", "x" * 65, "Bad%00Zone"])
+    def test_a_malformed_time_zone_never_reaches_the_database(
+        self, client, student_cursor, cursor, tz
+    ):
+        self._home(client, cursor, url=f"/api/v1/student/home?tz={tz}")
+        zones = [c.args[1] for c in cursor.execute.call_args_list if "TIME ZONE" in c.args[0]]
+        assert zones == [{"tz": "UTC"}, ("UTC",)]
 
     def test_requires_authentication(self, client):
         assert client.get("/api/v1/student/home").status_code in (401, 403)

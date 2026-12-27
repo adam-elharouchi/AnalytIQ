@@ -1823,3 +1823,35 @@ so seven real PDFs (276 pages) were also read with both versions. Every page
 kept exactly the same characters. Only spacing moved: two files that used to
 come out one word per line now read as sentences, and in one 93-page file
 about 20 headings now run into the next word ("PolicyLast").
+
+## 2026-12-26 — Home screen fixes and PDFs in the app (D-072)
+
+**Home.** Recent scans show the first page and open when tapped: the deck,
+the check screen or the solution, by the same rules as Decks. The streak and
+"reviewed today" follow the student's own midnight, in the app and on the
+website.
+
+**PDFs.** The Scan tab has a third button. A PDF goes in a scan on its own,
+up to 50 MB, and is titled after its file name unless the student types one.
+Cards made from it open the page's text and the file.
+
+**Found by using it, not by the tests:** a picture that failed once stayed
+missing until the app restarted; a second tap on "PDF" while the picker was
+opening failed silently; a deck opened from Home had a back button labelled
+"Decks"; and signing out left picked PDFs and photos in the app's temporary
+files. That last one was already true of photos. All fixed, each with a test
+except the label.
+
+**Worth knowing.** One request can hold three database connections at once
+and `DB_POOL_MAX` defaults to 5, so two requests in one process can exhaust
+the pool. Production runs sync workers, one request at a time each, so it
+cannot happen there. It would if `gunicorn.conf.py` moved to threads.
+
+**Checked.** 1911 passed, 12 skipped, on Python 3.11 and PostgreSQL 14;
+flake8, black and bandit clean. pip-audit fails on Pillow (see D-072). 249
+tests pass in the app, type check and lint clean. 17 deliberate breaks on the server and 23 in the app each
+failed a test. The time-zone tests were also run with the clock moved 13
+hours, since what they prove depends on the hour. In the iPhone simulator,
+against a local server run the way production is: pictures, taps, a normal, a
+locked and an over-long PDF, cards from a PDF, a photo scan, and signing out.
+Reading and card-making used a stand-in for Gemini. Android was not tried.

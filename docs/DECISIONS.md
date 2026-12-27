@@ -2194,3 +2194,52 @@ rated 4+. That is a product and legal decision.
 
 **Not done.** `POST /api/contact` has no rate limit of its own, only the
 default (D-055), and nothing emails Adam when a message arrives.
+
+---
+
+## D-072 — Home shows real pages and the student's own day; the app takes PDFs
+
+**Date:** 2026-12-26 · **Phase:** after N6 · **Decided by:** Adam (go-ahead),
+Claude (how)
+
+**Context.** Home listed recent scans with an empty box where a picture
+belonged, and tapping one did nothing. The streak and "reviewed today" were
+counted in UTC, so a student in New York who studied Monday at 6pm and
+Tuesday at 8pm had a streak of 1. PDFs worked on the website and not in the
+app.
+
+**Decisions.**
+1. **Small pictures are made on request and kept by the phone, not stored.**
+   `GET /pages/<id>/thumbnail` cuts a 120 × 150 JPEG from the stored photo.
+   The phone keeps it under the page's id, so each is asked for once. Storing
+   a second file per scan would mean another thing to find and delete with a
+   scan or an account, and old scans would have needed a backfill.
+2. **The phone says which time zone it is in, and Postgres decides whether
+   that is a real one.** `GET /home?tz=America/New_York`. A missing, malformed
+   or unknown name counts in UTC as before, so older apps keep working.
+   The website sends it too, so both show the same streak.
+3. **A PDF page has no picture.** Its stored file is the whole document, so
+   Home shows a page icon, and "See the page" shows that page's text with a
+   button to open the file. `access-token` now says which kind a page is.
+4. **The daily page limit is checked before a PDF is stored**, and a file
+   longer than a whole day's allowance is told to split, because waiting
+   until tomorrow would not help. Locked and damaged files say so.
+5. **A refused PDF leaves nothing behind.** The app deletes the empty scan,
+   which would otherwise sit in Decks as "Not started".
+6. **Signing out clears pages from the phone.** The pickers, the resizer and
+   iOS itself each keep a working copy of what was picked. Those, the small
+   pictures and a scan not yet sent are deleted on sign-out and on account
+   deletion. A PDF's copies also go once it has been sent.
+7. **Pillow is a new server dependency**, only for the small pictures. It
+   may open JPEG, PNG and WebP and nothing else, at most 25 megapixels.
+
+**Open, for Adam: Pillow and the security scan.** CVE-2026-137940 (published
+22 December) covers every Pillow release, and the fix is merged but not
+released. It needs `ImageMath` and a TIFF; this code uses neither. The CI
+scan fails on it all the same. Either the scan gets one written exception, or
+this waits for Pillow's next release. Pillow has had 44 advisories against
+its July release alone, so this will come up again.
+
+**Not decided here.** The daily limit is 30 pages by default, which many
+lecture decks exceed, although a PDF with real text costs no AI call to read.
+A scan holds 50 pages; a longer PDF is cut, and the app says so.

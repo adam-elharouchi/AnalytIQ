@@ -25,17 +25,20 @@ is — authentication is a bearer token in a header, which a cross-site form pos
 cannot send. See docs/security/JWT_CSRF_MITIGATION.md.
 """
 
+import datetime
 import logging
 import os
+import re
 
-from flask import Blueprint, g, jsonify, request
+import psycopg2
+from flask import Blueprint, Response, g, jsonify, request
 
 import config
 from core import storage
 from core.auth import create_media_token, require_auth, verify_media_token
 from core.extensions import csrf_exempt, rate_limit
 from core.student_db import student_cursor
-from services.student import grading, job_errors, scheduling, usage
+from services.student import grading, job_errors, scheduling, thumbs, usage
 
 logger = logging.getLogger(__name__)
 bp = Blueprint("student", __name__)
@@ -558,18 +561,38 @@ def upload_pdf(source_id):
         import pypdf
         from io import BytesIO
 
-        page_total = len(pypdf.PdfReader(BytesIO(file_bytes)).pages)
+        reader = pypdf.PdfReader(BytesIO(file_bytes))
+        # An empty password opens files that only restrict printing or copying.
+        if reader.is_encrypted and not reader.decrypt(""):
+            return _bad(
+                "That PDF is locked with a password. Save a copy without one and try again."
+            )
+        pages_in_pdf = len(reader.pages)
     except Exception:
         logger.warning("Could not read PDF page count", exc_info=True)
-        return _bad("Could not read that PDF")
-    if page_total < 1:
+        return _bad("Could not read that PDF. The file may be damaged.")
+    if pages_in_pdf < 1:
         return _bad("PDF has no pages")
-    page_total = min(page_total, MAX_PAGES_PER_SOURCE)
+    page_total = min(pages_in_pdf, MAX_PAGES_PER_SOURCE)
 
     with student_cursor(commit=False) as cur:
         cur.execute("SELECT id FROM student_sources WHERE id = %s", (source_id,))
         if cur.fetchone() is None:
             return _bad("Source not found", 404)
+        # Checked here as well as in /extract: a refusal after the upload would
+        # leave a scan in the list that can never be read.
+        try:
+            usage.check_allowance(cur, g.user_id, page_total)
+        except usage.UsageLimitExceeded as exc:
+            message = str(exc)
+            if exc.scope == "daily" and page_total > exc.limit:
+                # "Resets at midnight" is no help to a file that is over the
+                # limit on its own: tomorrow would refuse it too.
+                message = (
+                    f"This PDF has {pages_in_pdf} pages, and you can add {exc.limit} a day. "
+                    "Split it into smaller PDFs and add one today."
+                )
+            return jsonify({"error": message, "scope": exc.scope, "limit": exc.limit}), 429
 
     path = storage.student_storage_path(g.user_id, source_id, "source.pdf")
     try:
@@ -594,7 +617,17 @@ def upload_pdf(source_id):
             "updated_at = CURRENT_TIMESTAMP WHERE id = %s",
             (page_total, source_id),
         )
-    return jsonify({"source_id": source_id, "page_count": page_total}), 201
+    return (
+        jsonify(
+            {
+                "source_id": source_id,
+                "page_count": page_total,
+                # Additive: more than page_count when the file was cut short.
+                "pages_in_pdf": pages_in_pdf,
+            }
+        ),
+        201,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1611,10 +1644,33 @@ def unmarked_attempts():
     )
 
 
+#: What a time zone name can look like ("America/New_York", "Etc/GMT+5").
+_TZ_NAME = re.compile(r"[A-Za-z0-9_+/-]{1,64}")
+
+
 @bp.route(f"{API}/home", methods=["GET"])
 @require_auth
 def student_home():
-    """What the home screen needs: due count, streak, recent sources."""
+    """What the home screen needs: due count, streak, recent sources.
+
+    ``tz`` is the phone's time zone name. "Today" and the streak are counted
+    in it: counted in UTC, an evening of study in Boston lands on the next day
+    and two evenings in a row can read as a streak of one (D-072). A caller
+    that sends none gets UTC days, as before.
+    """
+    tz = request.args.get("tz") or "UTC"
+    if not _TZ_NAME.fullmatch(tz):
+        tz = "UTC"
+    try:
+        return jsonify(_home(tz)), 200
+    except psycopg2.errors.InvalidParameterValue:
+        # Postgres is the judge of what a zone is, since it does the counting.
+        logger.info("Unknown time zone %r; counting days in UTC", tz)
+        return jsonify(_home("UTC")), 200
+
+
+def _home(tz):
+    """The home screen's numbers, with days counted in the time zone *tz*."""
     with student_cursor(commit=False) as cur:
         cur.execute(
             """SELECT count(*) FROM student_cards c
@@ -1627,60 +1683,82 @@ def student_home():
         cur.execute("SELECT daily_goal FROM student_profiles WHERE user_id = %s", (g.user_id,))
         goal_row = cur.fetchone()
 
+        # reviewed_at is stored without a zone, in UTC (services/student/
+        # scheduling.py), so it is read as UTC and then moved to the phone's.
         cur.execute(
-            "SELECT count(*) FROM student_card_reviews WHERE reviewed_at::date = CURRENT_DATE"
+            """SELECT (CURRENT_TIMESTAMP AT TIME ZONE %(tz)s)::date,
+                      count(*) FILTER (
+                          WHERE (reviewed_at AT TIME ZONE 'UTC' AT TIME ZONE %(tz)s)::date
+                              = (CURRENT_TIMESTAMP AT TIME ZONE %(tz)s)::date)
+                 FROM student_card_reviews
+                WHERE reviewed_at > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '2 days'""",
+            {"tz": tz},
         )
-        reviewed_today = int(cur.fetchone()[0])
+        today, reviewed_today = cur.fetchone()
 
         # Consecutive days ending today or yesterday, counted from the review
         # log rather than stored — a stored streak drifts the moment anything
         # else writes to it.
         cur.execute(
-            """SELECT DISTINCT reviewed_at::date AS d FROM student_card_reviews
-                ORDER BY d DESC LIMIT 400"""
+            """SELECT DISTINCT (reviewed_at AT TIME ZONE 'UTC' AT TIME ZONE %s)::date AS d
+                 FROM student_card_reviews
+             ORDER BY d DESC LIMIT 400""",
+            (tz,),
         )
         days = [r[0] for r in cur.fetchall()]
 
+        # Enough for the app to open the right screen from a tap, and to show
+        # the first page. A PDF has no page photo, so it gets no thumbnail id.
         cur.execute(
-            """SELECT id, title, status, page_count FROM student_sources
-                ORDER BY updated_at DESC LIMIT 5"""
+            """SELECT s.id, s.title, s.status, s.page_count, s.mode, s.kind,
+                      (SELECT count(*) FROM student_cards k
+                        WHERE k.source_id = s.id AND k.status = 'active'),
+                      (SELECT count(*) FROM student_exercises e
+                        WHERE e.source_id = s.id AND e.status = 'active'),
+                      CASE WHEN s.kind = 'photos' THEN
+                          (SELECT p.id FROM student_source_pages p
+                            WHERE p.source_id = s.id AND p.storage_path IS NOT NULL
+                         ORDER BY p.page_no LIMIT 1)
+                      END
+                 FROM student_sources s
+             ORDER BY s.updated_at DESC LIMIT 5"""
         )
         recent = cur.fetchall()
 
-    streak = 0
-    if days:
-        import datetime as _dt
-
-        today = _dt.date.today()
-        cursor_day = (
-            today
-            if days[0] == today
-            else (
-                today - _dt.timedelta(days=1) if days[0] == today - _dt.timedelta(days=1) else None
-            )
-        )
-        if cursor_day is not None:
-            for day in days:
-                if day == cursor_day:
-                    streak += 1
-                    cursor_day -= _dt.timedelta(days=1)
-                elif day < cursor_day:
-                    break
-
-    return (
-        jsonify(
+    return {
+        "due_today": due_today,
+        "reviewed_today": int(reviewed_today),
+        "daily_goal": goal_row[0] if goal_row else 20,
+        "streak_days": _streak(days, today),
+        "recent_sources": [
             {
-                "due_today": due_today,
-                "reviewed_today": reviewed_today,
-                "daily_goal": goal_row[0] if goal_row else 20,
-                "streak_days": streak,
-                "recent_sources": [
-                    {"id": r[0], "title": r[1], "status": r[2], "page_count": r[3]} for r in recent
-                ],
+                "id": r[0],
+                "title": r[1],
+                "status": r[2],
+                "page_count": r[3],
+                "mode": r[4],
+                "kind": r[5],
+                "cards": int(r[6] or 0),
+                "exercises": int(r[7] or 0),
+                "thumb_page_id": r[8],
             }
-        ),
-        200,
-    )
+            for r in recent
+        ],
+    }
+
+
+def _streak(days, today):
+    """Consecutive days in *days* (newest first) ending today or yesterday."""
+    one = datetime.timedelta(days=1)
+    if not days or days[0] not in (today, today - one):
+        return 0
+    streak, expected = 0, days[0]
+    for day in days:
+        if day != expected:
+            break
+        streak += 1
+        expected -= one
+    return streak
 
 
 # ---------------------------------------------------------------------------
@@ -1696,15 +1774,59 @@ def page_access_token(page_id):
     Same pattern the professor PDF routes use: ownership is checked once, here,
     with the JWT; the token that comes back is scoped to this one page and
     expires on its own.
+
+    ``kind`` says what the file is. Every page of a PDF points at the whole
+    document, which an image view cannot show, so for those the page's text
+    comes back too: it is what the cards were made from.
     """
     with student_cursor(commit=False) as cur:
         cur.execute(
-            "SELECT id FROM student_source_pages WHERE id = %s AND storage_path IS NOT NULL",
+            "SELECT storage_path, page_no, extracted_text FROM student_source_pages "
+            "WHERE id = %s AND storage_path IS NOT NULL",
             (page_id,),
         )
-        if cur.fetchone() is None:
-            return _bad("Page not found", 404)
-    return jsonify({"token": create_media_token("student_page", page_id)}), 200
+        row = cur.fetchone()
+    if row is None:
+        return _bad("Page not found", 404)
+    is_pdf = str(row[0]).lower().endswith(".pdf")
+    return (
+        jsonify(
+            {
+                "token": create_media_token("student_page", page_id),
+                "kind": "pdf" if is_pdf else "image",
+                "page_no": row[1],
+                "text": row[2] if is_pdf else None,
+            }
+        ),
+        200,
+    )
+
+
+@bp.route(f"{API}/pages/<page_id>/thumbnail", methods=["GET"])
+@require_auth
+@rate_limit("300 per hour")
+def page_thumbnail(page_id):
+    """A tiny JPEG of one page photo, for the app's Home list (D-072).
+
+    Takes the bearer token, not a media token: the app's image view can send a
+    header, so one request does it, and the phone then keeps the picture.
+    """
+    with student_cursor(commit=False) as cur:
+        cur.execute("SELECT storage_path FROM student_source_pages WHERE id = %s", (page_id,))
+        row = cur.fetchone()
+    if row is None or not row[0] or str(row[0]).lower().endswith(".pdf"):
+        return _bad("No picture for that page", 404)
+
+    try:
+        image_bytes = storage.download_student_file(row[0])
+    except ValueError:
+        return _bad("Storage is not configured", 503)
+    if not image_bytes:
+        return _bad("Could not read that page", 502)
+    small = thumbs.make_thumbnail(image_bytes)
+    if small is None:
+        return _bad("No picture for that page", 404)
+    return Response(small, mimetype="image/jpeg")
 
 
 @bp.route(f"{API}/pages/<page_id>/image", methods=["GET"])

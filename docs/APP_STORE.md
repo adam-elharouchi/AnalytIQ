@@ -49,7 +49,7 @@ questions, each one traced back to the sentence it came from.
 
 > Turn the pages you already have into study material you can trust.
 >
-> **Scan.** Photograph slides, handouts or notes. AnalytIQ reads every page,
+> **Scan.** Photograph slides, handouts or notes, or add a PDF. AnalytIQ reads every page,
 > and you can correct anything it misread before going on.
 >
 > **Cards and questions that point back to your page.** Every flashcard and
@@ -92,7 +92,7 @@ analytics SDK in the app, and no data broker.
 | Contact Info → Email Address | Yes | Yes | App Functionality (sign-in, account email) |
 | Contact Info → Name | Yes | Yes | App Functionality |
 | User Content → Photos or Videos | Yes (page photos the student takes) | Yes | App Functionality |
-| User Content → Other User Content (cards, answers, questions, corrected text, solutions) | Yes | Yes | App Functionality |
+| User Content → Other User Content (PDFs the student adds, cards, answers, questions, corrected text, solutions) | Yes | Yes | App Functionality |
 | Diagnostics → Crash Data / Other Diagnostic Data | **CONFIRM** | — | — |
 
 **CONFIRM, diagnostics:** the server reports errors to Sentry when
@@ -107,10 +107,10 @@ functionality, none for tracking.
 ## 4. Google Play data safety form
 
 - **Data collected:** email address, name (Personal info); photos (Photos
-  and videos); other user-generated content (App activity → "Other
+  and videos); PDFs the student adds (Files and docs); other user-generated content (App activity → "Other
   user-generated content").
-- **Shared with third parties:** Google's Gemini API processes page photos
-  and text to read pages and make cards. Under Google's form this is a
+- **Shared with third parties:** Google's Gemini API processes page photos,
+  PDFs and text to read pages and make cards. Under Google's form this is a
   service provider processing on our behalf, which Google does not count as
   "sharing".
 - **Encrypted in transit:** yes (HTTPS only).
@@ -118,8 +118,8 @@ functionality, none for tracking.
   account), and it is immediate.
 - **Account deletion URL** (Google asks for one that works without the
   app): https://myanalytiq.com/support#delete-account
-- **Required or optional:** email and name are required. Photos are optional
-  (only if the student scans).
+- **Required or optional:** email and name are required. Photos and
+  files are optional (only if the student scans).
 
 **CONFIRM, Gemini terms:** Google's paid API tier does not use prompts or
 files to improve its models; the free tier may. The production key should be
@@ -147,7 +147,7 @@ from fixed text, so nothing calls the AI.
 > - **Review:** Home → Start review. Tap a card to see the answer, then rate it.
 > - **Practice:** open the deck → Practise 2 questions.
 > - **Scan:** the Scan tab photographs pages (the camera needs a real device;
->   "From photos" works on any device). Reading takes up to a minute.
+>   "From photos" and "PDF" work on any device). Reading takes up to a minute.
 > - **Solve:** the Solve tab, one photo of a maths problem.
 > - **Reminders:** Settings → Review reminders (local notifications).
 > - **Delete account:** Settings → Delete account. It asks for the password
