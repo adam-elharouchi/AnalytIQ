@@ -2149,3 +2149,48 @@ every quote is really on the demo page. Removing the existence check, and
 changing a quote, each failed a test. Simulator: Settings shows About and
 Delete account; the delete screen shows the list, the password field and the
 red button. It was not pressed, since the only account signed in is Adam's.
+
+---
+
+## D-071 — `/support` and the app's privacy section: say only what is true, and work when signed out
+
+**Date:** 2026-12-26 · **Phase:** N6 · **Decided by:** Adam (go-ahead),
+Claude (how)
+
+**Context.** Both stores open a Support URL and a Privacy Policy URL before
+approving an app. `/support` had no page. Nobody had noticed, because the
+catch-all route answers an unknown path with the student home screen and a
+200. The policy was written in February for the professor platform and gave
+no way to make contact.
+
+**Decisions.**
+1. **`/support` stands alone.** It uses the student styles without the
+   professor navigation. Its reader came from a store page or the app.
+2. **The contact form works signed out.** "I can't sign in" is the likeliest
+   reason to be there. The existing `/contact` page sends signed-out visitors
+   to `/login`, so the new page has its own small script and posts to the same
+   `POST /api/contact`, which never needed a session.
+3. **The address is a setting, and empty shows none.** `myanalytiq.com`
+   receives no mail today and `.org` lapses on 5 January 2027. A form that
+   works beats an address that bounces. `SUPPORT_EMAIL` adds one to both pages.
+4. **The app's section comes first in the policy** and says it takes
+   precedence for the app. The numbered sections keep their numbers.
+5. **The policy names what outlives a deleted account:** security records
+   (`audit_log`, and an unused `password_resets` row, which holds the email
+   address) and support messages. The draft in the submission pack said
+   everything goes. A test deletes a real account, then searches every table
+   for the person. A table that keeps them without being disclosed fails it.
+6. **It does not say whether Google trains on students' pages.** That depends
+   on the Gemini key being on a paid project, which only Adam can see.
+7. **The superadmin dashboard has a Support tab.** The inbox existed inside a
+   section no tab opened, so nobody could read a message sent through the
+   site. It now has its own section and tab, and shows each message in full
+   instead of one 300-pixel line. The rest of the old section stays hidden:
+   its "Online" badges are fixed text, not real checks. These are
+   professor-platform files, changed because this is where messages arrive.
+
+**For Adam.** Section 11 still says nobody under 18, while the listing is
+rated 4+. That is a product and legal decision.
+
+**Not done.** `POST /api/contact` has no rate limit of its own, only the
+default (D-055), and nothing emails Adam when a message arrives.

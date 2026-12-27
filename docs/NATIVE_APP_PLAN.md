@@ -1,6 +1,6 @@
 # AnalytIQ — the plan to become a native app
 
-**Status:** N1–N3 done (2026-11-27); N4 done 2026-11-28; N5 done 2026-11-29; N6 in progress: app side built 2026-11-29, store accounts and listing are Adam's (docs/APP_STORE.md) · **Written:** 2026-11-25 · **Owner:** Adam
+**Status:** N1–N3 done (2026-11-27); N4 done 2026-11-28; N5 done 2026-11-29; N6 in progress: app side built 2026-11-29, support page and privacy policy written 2026-12-26 (D-071), store accounts and listing are Adam's (docs/APP_STORE.md) · **Written:** 2026-11-25 · **Owner:** Adam
 
 The decision, in Adam's words: AnalytIQ becomes a native iOS and Android
 app. The professor platform goes away — "professors would no longer be a
@@ -197,6 +197,10 @@ Store and Play badges, privacy policy, support contact. Static, no auth,
 no database. A privacy policy URL and a support URL are **required** by
 both stores, so this is not optional decoration — it is a submission
 dependency, and the smallest version of it can ship before the app does.
+
+> **Done 2026-12-26 — D-071.** `/support` and an app section in `/privacy`.
+> The rebuilt website has to keep both addresses: they are in the store
+> listings, and `/support#delete-account` is Google's account deletion link.
 
 ## 8. Effort
 

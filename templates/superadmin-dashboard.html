@@ -453,6 +453,9 @@
             <a class="terminal-tab-btn" href="/admin-student-analytics">
                 <span class="terminal-tab-num">09</span> AnalytIQ Mobile
             </a>
+            <button class="terminal-tab-btn" data-target="support-section">
+                <span class="terminal-tab-num">10</span> Support
+            </button>
         </div>
 
         <!-- Main Content Area -->
@@ -1014,7 +1017,7 @@
             <section id="health-section" class="admin-section">
                 <div class="dashboard-header">
                     <h1>System Settings & Health</h1>
-                    <p>Monitor platform diagnostics, toggle global settings, and triage user support tickets.</p>
+                    <p>Monitor platform diagnostics and toggle global settings.</p>
                 </div>
 
                 <!-- Global Toggles & Live Status -->
@@ -1047,11 +1050,16 @@
 
                 </div>
 
-                <!-- Support Inbox -->
-                <h2
-                    style="font-size: 1.1rem; margin-bottom: 1rem; color: var(--text-color); display: flex; align-items: center; gap: 0.5rem;">
-                    Support Tickets Inbox
-                </h2>
+            </section>
+
+            <!-- Section: Support inbox. Messages from /support and /contact.
+                 It sat inside health-section, which no tab opens, so nobody
+                 could read them (D-071). -->
+            <section id="support-section" class="admin-section">
+                <div class="dashboard-header">
+                    <h1>Support Inbox</h1>
+                    <p>Messages sent from the support page. Reply from your own email.</p>
+                </div>
                 <div class="table-container">
                     <table class="admin-table admin-table-accent">
                         <thead>
@@ -1561,5 +1569,5 @@
 <!-- JS load order: api-helper.js (head) → auth.js → navigation.js → superadmin.js -->
 <script src="/static/js/auth.js?v=2.7"></script>
 <script src="/static/js/navigation.js?v=2.7"></script>
-<script src="/static/js/superadmin.js?v=2.7"></script>
+<script src="/static/js/superadmin.js?v=2.8"></script>
 {% endblock %}

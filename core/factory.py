@@ -284,6 +284,11 @@ def register_request_hooks(app) -> None:
         """Make the per-request CSP nonce available to every Jinja template."""
         return {"csp_nonce": getattr(g, "csp_nonce", "")}
 
+    @app.context_processor
+    def inject_support_email():
+        """The public contact address, or "" to show none (D-071)."""
+        return {"support_email": config.SUPPORT_EMAIL}
+
     def _get_cors_origin():
         origin = request.headers.get("Origin", "")
         allowed = config.CORS_ORIGINS

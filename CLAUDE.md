@@ -170,7 +170,7 @@ accepts any SQL).
 
 ## Where the written record is
 
-- **`docs/DECISIONS.md`** — D-001 … D-044. Every non-obvious choice with
+- **`docs/DECISIONS.md`** — D-001 … D-071. Every non-obvious choice with
   its alternatives and why. Read the recent ones before proposing a
   change to something it covers; append a new entry rather than quietly
   deciding differently.
@@ -203,7 +203,7 @@ Do not decide these unilaterally; they are product calls.
   is imported before `FLASK_ENV=testing` is set. A test that depends on a
   production default has to build the app in a subprocess
   (`tests/unit/test_default_rate_limit.py` shows how).
-- **The `.org` domain expires in December 2026 and Adam is not
+- **The `.org` domain expires on 5 January 2027 and Adam is not
   renewing it.** The access grants that named it are gone (D-047), but
   two things still point at it and need his action, not just a code
   change:

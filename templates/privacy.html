@@ -33,6 +33,11 @@
     font-size: 1.1rem;
   }
 
+  /* Linked to from /support; clears the fixed navbar. */
+  .privacy-page [id] {
+    scroll-margin-top: 6rem;
+  }
+
   .privacy-page p,
   .privacy-page li {
     margin-bottom: 0.75rem;
@@ -69,12 +74,53 @@
     <a href="/" class="back-link">← Back to Home</a>
 
     <h1>AnalytIQ Privacy Policy</h1>
-    <p class="last-updated">Last Updated: February 20, 2026</p>
+    <p class="last-updated">Last Updated: December 26, 2026</p>
 
     <p>AnalytIQ operates the AnalytIQ data analytics learning platform and related services. This Privacy Policy
       explains how we collect, use, and protect information when you use the Service.</p>
     <p>This policy is designed to comply with applicable privacy and education data protection laws, including FERPA,
       U.S. state privacy laws such as the CCPA/CPRA, and applicable international data protection frameworks.</p>
+
+    <h2 id="app">The AnalytIQ App (iPhone, Android and Web)</h2>
+    <p>This section is about the AnalytIQ study app, which turns photos of your notes into flashcards and practice
+      questions. The rest of this policy applies to the app too. Where the two differ, this section is the one that
+      applies to the app.</p>
+
+    <h3>What you give us</h3>
+    <ul>
+      <li>Your name, email address and password. The password is stored only as a hash.</li>
+      <li>The photos and files you choose to scan, the text read from them, and any corrections you make.</li>
+      <li>The cards, practice questions and solutions made from them, your answers, and your review history.</li>
+    </ul>
+
+    <h3>How it is processed</h3>
+    <p>Your page photos, their text, the answers you write and the questions you ask about a card are sent to
+      Google's Gemini API to read pages, make cards and questions, mark short answers, work out problems and answer
+      you. Google processes this on our behalf. We do not store the questions you ask about a card, or the replies.</p>
+    <p>Your files are stored with Supabase, and the service runs on Render. Professors and schools cannot see what you
+      study in the app. We look at totals across all students, such as how many cards were reviewed, and those totals
+      do not identify anyone.</p>
+
+    <h3>On your phone</h3>
+    <p>The app uses the camera and your photos only when you add a page. It keeps a copy of your review queue and decks
+      so they work offline. Review reminders are scheduled on the phone itself, so your study schedule is not sent to
+      Apple or Google to deliver them. Signing out removes these copies.</p>
+
+    <h3>What we do not do</h3>
+    <p>The app has no advertising, does not track you across other apps or websites, and does not sell your personal
+      information.</p>
+
+    <h3 id="app-deletion">Deleting your account</h3>
+    <p>In the app, go to Settings, then Delete account. This deletes your account, your photos and files, and
+      everything made from them from our active systems straight away. It cannot be undone. If you cannot sign in,
+      <a href="/support#contact">contact us</a> from the email address on your account.</p>
+    <p>Two things are kept after that:</p>
+    <ul>
+      <li>Security records of account events, such as creating an account, resetting a password or deleting an account.
+        They hold your account number and IP address and, if you asked for a password reset, your email address. They
+        never hold your pages, cards or answers.</li>
+      <li>Any message you sent to support, with the name and email address you gave. You can ask us to delete it.</li>
+    </ul>
 
     <h2>1. Information We Collect</h2>
 
@@ -108,6 +154,7 @@
     <ul>
       <li>Supabase for hosting and database infrastructure</li>
       <li>AWS cloud infrastructure via Supabase</li>
+      <li>Render for running the Service</li>
       <li>Email providers for transactional communications</li>
       <li>Google Gemini API for AI functionality</li>
       <li>Sentry for error and performance monitoring (PII excluded by default)</li>
@@ -207,7 +254,8 @@
       updated policy.</p>
 
     <h2>14. Contact</h2>
-    <p>For privacy inquiries, contact us through the information provided on our website.</p>
+    <p>For privacy questions or requests, use the form on our <a href="/support">support page</a>{% if support_email %}
+      or email <a href="mailto:{{ support_email }}">{{ support_email }}</a>{% endif %}.</p>
 
     <p style="text-align: center; margin-top: 3rem;">
       <a href="/" class="back-link">← Back to Home</a>
