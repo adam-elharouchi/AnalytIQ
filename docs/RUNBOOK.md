@@ -316,7 +316,9 @@ how config is loaded, not a confirmed runbook.]**
    *worker process*, default 5 in `config.py` but often overridden via env — 4 gunicorn workers ×
    pool max could exceed what Supabase's connection limit allows on a small plan), or a Celery
    worker stuck on a task (`task_time_limit=300`s / `task_soft_time_limit=240`s caps a single
-   task, but a backlog can still build).
+   task, but a backlog can still build). If the worker logs "Redis has no requests left on its
+   plan", Upstash's monthly limit is used up: it retries every 15 minutes and recovers by itself
+   when the limit resets or the plan is upgraded (D-074).
 3. **Sentry** for the stack trace and release tag, to correlate "did this start right after a
    deploy" — if so, consider rollback (§2) before deep-debugging.
 

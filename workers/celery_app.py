@@ -3,11 +3,19 @@ Celery Application Configuration for AnalytIQ
 Handles async task processing for PDF operations and email sending
 """
 
+import logging
 import ssl
 
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import celeryd_init
 import config
+from workers import redis_transport
+
+logger = logging.getLogger(__name__)
+
+# Before anything connects: ask Redis for work far less often (D-074).
+redis_transport.install()
 
 # Redis URL for broker and result backend
 REDIS_URL = config.REDIS_URL
@@ -60,6 +68,7 @@ celery_app.conf.update(
     result_expires=3600,  # Results expire after 1 hour
     result_backend_transport_options={"master_name": "mymaster"},
     # Worker configuration
+    worker_consumer="workers.consumer:Consumer",
     worker_prefetch_multiplier=4,
     worker_max_tasks_per_child=1000,
     # Retry configuration
@@ -96,6 +105,23 @@ celery_app.conf.beat_schedule = {
         "options": {"queue": "ai_tasks"},
     },
 }
+
+
+@celeryd_init.connect
+def start_error_reporting(**_):
+    """Turn Sentry on in the worker.
+
+    Only the web app ever did, so the worker's crashes were reported nowhere.
+    Local variables are left out: in this process they hold students' pages
+    and answers.
+    """
+    from core.sentry import init_sentry
+
+    try:
+        init_sentry(logger=logger, include_local_variables=False)
+    except Exception:
+        logger.warning("Sentry could not start; the worker runs without it", exc_info=True)
+
 
 if __name__ == "__main__":
     celery_app.start()

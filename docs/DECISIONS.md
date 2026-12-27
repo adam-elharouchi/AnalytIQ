@@ -2268,3 +2268,51 @@ behind, so any pull request would have been red.
    where it used to send them to the fallback. `reset-password` and
    `signin-link` now go to `/` when signed in and `/sign-in` when not. New
    code that leaves a guarded screen should do the same.
+
+---
+
+## D-074 — The worker lives within Upstash's free plan, and waits when it runs out
+
+**Date:** 2026-12-26 · **Phase:** after N6 · **Decided by:** Adam (stay on the
+free plan, go-ahead), Claude (how)
+
+**Context.** Render suspended `analytiq-worker` on 2026-12-11 after it had
+exited with status 1 every five minutes for hours. Production's Redis is
+Upstash's free plan, 500,000 requests a month, and all of them were used.
+Stock Celery asks for work every second and sends a message to other workers
+every two, about 3.9 million requests a month with no jobs at all. Once
+refused, Celery treats the error as unrecoverable and exits.
+
+The worker's own logs from that day are gone. The cause rests on the web app's
+logs, which show the refusal, and on reproducing the same exit locally.
+
+**Decisions.**
+1. **One request may wait 20 seconds for a job, not 1.** Redis answers the
+   moment a job is pushed, so jobs start as fast as before. kombu hard-codes
+   the 1, so `workers/redis_transport.py` overrides a private method; kombu is
+   pinned (D-061), and a test fails if an upgrade changes that method. Not
+   longer than 20, because an idle worker finishes its wait before it stops
+   and Render kills it after 30.
+2. **Gossip, mingle and heartbeats are off, in code.** They let several
+   workers track each other, and there is one. In code rather than as flags,
+   because Render's dashboard has its own copy of the start command.
+   *If a second worker is ever added, this still works; they just will not
+   see each other.*
+3. **Abandoned jobs are looked for every 10 minutes**, not every 100 seconds.
+   A job only counts as abandoned after an hour.
+4. **Out of requests means wait, not exit.** `workers/consumer.py` retries
+   every 15 minutes (`REDIS_QUOTA_RETRY_SECONDS`) and carries on when the
+   limit resets. Any other Redis error still stops the worker.
+5. **The worker reports to Sentry**, which only the web app did. One alert per
+   outage. Local variables are not sent, because there they hold students'
+   pages and answers. Needs `SENTRY_DSN` on the worker service.
+
+An idle month is now about 150,000 requests. A job costs about 20.
+
+*Rejected: a paid plan* ($10 a month, no request limit). Adam's call. It is
+the fallback if real use outgrows this.
+
+**Not decided here.** `core/factory.py` sets `RATELIMIT_STORAGE_URL`, but
+Flask-Limiter 3.5 reads `RATELIMIT_STORAGE_URI`. So rate limits are counted in
+each process's memory, while the log says "redis". Correcting the name would
+spend Redis requests on every page view, so it needs its own decision.
