@@ -1805,3 +1805,21 @@ target, and making the form require a sign-in. In a browser at phone size: a
 message sent signed out reached the database and the dashboard, and a failed
 send kept what had been typed. That is also where the unreadable dark blue
 links were found and fixed.
+
+## 2026-12-26 — pypdf 6 to 7, for a crafted-PDF flaw
+
+The security scan turned pull request 86 red on a flaw published after the
+branch was written (CVE-2026-150312: a crafted PDF can use a very large
+amount of memory). Students and professors both upload PDFs, so it applies
+to us. The fix exists only in pypdf 7, so the pin moved from `>=6.21.1,<7`
+to `>=7.4.2,<8`; the later 7.x releases close more flaws of the same kind.
+
+This is shared code: professor chapters read PDFs with it too. We only open a
+file, count its pages and read its text, and none of that changed in 7.
+
+**Checked.** 1871 passed, 12 skipped, on Python 3.11 and PostgreSQL 14;
+pip-audit, bandit, flake8 and black clean. The tests mostly mock the reader,
+so seven real PDFs (276 pages) were also read with both versions. Every page
+kept exactly the same characters. Only spacing moved: two files that used to
+come out one word per line now read as sentences, and in one 93-page file
+about 20 headings now run into the next word ("PolicyLast").
